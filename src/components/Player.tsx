@@ -425,6 +425,7 @@ export const Player: React.FC<PlayerProps> = ({
 
           const w = canvas.width / dpr;
           const h = canvas.height / dpr;
+          const mapCenter = map.getCenter();
 
           renderDopamineFrame({
             ctx,
@@ -435,6 +436,14 @@ export const Player: React.FC<PlayerProps> = ({
             project: (coord) => {
               const p = map.project(coord);
               return { x: p.x, y: p.y };
+            },
+            cameraView: {
+              center: [mapCenter.lng, mapCenter.lat],
+              zoom: map.getZoom(),
+              pitch: map.getPitch(),
+              bearing: map.getBearing(),
+              width: w,
+              height: h,
             },
             sprites,
             hideHighlightCard: isUserExploringRef.current || isFlyingBackRef.current,
@@ -647,6 +656,7 @@ export const Player: React.FC<PlayerProps> = ({
 
     // 2. Overlay Dopamine effects with isotropic projection and UI scaling
     const scaleFactor = targetW / sw;
+    const mapCenter = map.getCenter();
     renderDopamineFrame({
       ctx: targetCtx,
       width: targetW,
@@ -663,6 +673,14 @@ export const Player: React.FC<PlayerProps> = ({
           x: (mx - sx) * scaleFactor,
           y: (my - sy) * scaleFactor,
         };
+      },
+      cameraView: {
+        center: [mapCenter.lng, mapCenter.lat],
+        zoom: map.getZoom(),
+        pitch: map.getPitch(),
+        bearing: map.getBearing(),
+        width: mapCanvas.clientWidth || mapW,
+        height: mapCanvas.clientHeight || mapH,
       },
       sprites,
       isExport: true,
@@ -905,7 +923,7 @@ export const Player: React.FC<PlayerProps> = ({
               <div className="w-full space-y-1.5">
                 <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-300 rounded-full"
+                    className="h-full bg-emerald-500 transition-all duration-300 rounded-full"
                     style={{ width: `${bufferProgress}%` }}
                   />
                 </div>

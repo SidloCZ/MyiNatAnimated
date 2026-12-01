@@ -2,6 +2,11 @@ import { TimelineData, ObsEvent } from '../types/timeline';
 import { PreloadedSprites } from './spriteAtlas';
 import { getPlaybackStatsAtTime } from './timelineBuilder';
 import { Language, formatLocalizedDate, translations } from '../i18n/translations';
+import {
+  CameraViewParams,
+  clipSegmentToCameraFrustum,
+  isCoordInCameraFrustum,
+} from './projectionClip';
 
 export interface DopamineRenderOptions {
   ctx: CanvasRenderingContext2D;
@@ -10,6 +15,7 @@ export interface DopamineRenderOptions {
   timeline: TimelineData;
   t: number;
   project: (coord: [number, number]) => { x: number; y: number };
+  cameraView?: CameraViewParams;
   sprites?: PreloadedSprites;
   isExport?: boolean;
   aspectRatio?: '16:9' | '9:16' | '1:1';
@@ -20,7 +26,7 @@ export interface DopamineRenderOptions {
 }
 
 export function renderDopamineFrame(options: DopamineRenderOptions) {
-  const { ctx, width, height, timeline, t, project, sprites, isExport, mapStyle } = options;
+  const { ctx, width, height, timeline, t, project, cameraView, sprites, isExport, mapStyle } = options;
 
   if (!isExport) {
     ctx.clearRect(0, 0, width, height);
@@ -56,8 +62,17 @@ export function renderDopamineFrame(options: DopamineRenderOptions) {
     ctx.lineJoin = 'round';
 
     for (let i = startIdx; i < pastEvents.length - 1; i++) {
-      const p1 = project(pastEvents[i].coordinates);
-      const p2 = project(pastEvents[i + 1].coordinates);
+      let c1 = pastEvents[i].coordinates;
+      let c2 = pastEvents[i + 1].coordinates;
+      if (cameraView) {
+        const clipped = clipSegmentToCameraFrustum(c1, c2, cameraView);
+        if (!clipped) continue;
+        c1 = clipped[0];
+        c2 = clipped[1];
+      }
+
+      const p1 = project(c1);
+      const p2 = project(c2);
 
       const ageRatio = (i - startIdx) / trailWindow; // 0 to 1
       ctx.strokeStyle = `rgba(${lineRgb}, ${ageRatio * lineAlpha})`;
@@ -73,6 +88,10 @@ export function renderDopamineFrame(options: DopamineRenderOptions) {
   // 2. Draw clean observation markers (without neon glow or shockwaves)
   for (let i = 0; i < pastEvents.length; i++) {
     const ev = pastEvents[i];
+    if (cameraView && !isCoordInCameraFrustum(ev.coordinates, cameraView)) {
+      continue;
+    }
+
     const pt = project(ev.coordinates);
 
     // Skip if offscreen

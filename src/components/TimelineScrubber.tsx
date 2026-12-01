@@ -18,53 +18,68 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   disabled = false,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
+  const isDraggingRef = useRef(false);
   const [hoverRatio, setHoverRatio] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const progressPercent = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
 
-  const getTimeFromClientX = useCallback(
-    (clientX: number) => {
-      if (!containerRef.current || duration <= 0) return 0;
-      const rect = containerRef.current.getBoundingClientRect();
-      if (rect.width <= 0) return 0;
-      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-      return ratio * duration;
-    },
-    [duration]
-  );
+  const getRatioFromClientX = useCallback((clientX: number) => {
+    if (!containerRef.current || duration <= 0) return 0;
+    const rect = containerRef.current.getBoundingClientRect();
+    if (rect.width <= 0) return 0;
+    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  }, [duration]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (disabled || duration <= 0) return;
     if (e.button !== 0) return; // Only primary button
 
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture errors in non-standard environments
+    }
+
+    isDraggingRef.current = true;
     setIsDragging(true);
+
+    const ratio = getRatioFromClientX(e.clientX);
+    setHoverRatio(e.pointerType === 'mouse' ? ratio : null);
 
     if (onScrubStateChange) {
       onScrubStateChange(true);
     }
 
-    const targetTime = getTimeFromClientX(e.clientX);
-    onSeek(targetTime);
+    onSeek(ratio * duration);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (containerRef.current && duration > 0) {
+    if (containerRef.current && duration > 0 && (e.pointerType === 'mouse' || isDraggingRef.current)) {
+      setHoverRatio(getRatioFromClientX(e.clientX));
+    }
+
+    if (!isDraggingRef.current || disabled || duration <= 0) return;
+    onSeek(getRatioFromClientX(e.clientX) * duration);
+  };
+
+  const finishDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'mouse') {
+      setHoverRatio(null);
+    } else if (containerRef.current) {
       const rect = containerRef.current.getBoundingClientRect();
-      if (rect.width > 0) {
-        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-        setHoverRatio(ratio);
+      if (
+        e.clientX < rect.left ||
+        e.clientX > rect.right ||
+        e.clientY < rect.top ||
+        e.clientY > rect.bottom
+      ) {
+        setHoverRatio(null);
       }
     }
 
-    if (!isDragging || disabled || duration <= 0) return;
-    const targetTime = getTimeFromClientX(e.clientX);
-    onSeek(targetTime);
-  };
-
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDragging) return;
+    if (!isDraggingRef.current) return;
+    isDraggingRef.current = false;
     setIsDragging(false);
 
     try {
@@ -127,9 +142,12 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       tabIndex={disabled ? -1 : 0}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
-      onPointerLeave={() => setHoverRatio(null)}
+      onPointerUp={finishDrag}
+      onPointerCancel={finishDrag}
+      onLostPointerCapture={finishDrag}
+      onPointerLeave={() => {
+        if (!isDraggingRef.current) setHoverRatio(null);
+      }}
       onKeyDown={handleKeyDown}
       className={`relative w-full py-2 flex items-center cursor-pointer select-none group touch-none outline-none focus-visible:ring-1 focus-visible:ring-emerald-400/50 rounded-lg ${
         disabled ? 'opacity-50 pointer-events-none' : ''
@@ -146,10 +164,10 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       )}
 
       {/* Track Background */}
-      <div className="w-full h-1.5 group-hover:h-2 transition-all duration-150 bg-slate-800/90 rounded-full relative overflow-hidden">
+      <div className="w-full h-1.5 group-hover:h-2 transition-[height] duration-150 bg-slate-800/90 rounded-full relative overflow-hidden">
         {/* Progress Fill */}
         <div
-          className="h-full bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-400 rounded-full transition-[width] duration-75"
+          className="h-full bg-emerald-500 rounded-full"
           style={{ width: `${progressPercent}%` }}
         />
       </div>
@@ -160,8 +178,8 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
         style={{ left: `${progressPercent}%` }}
       >
         <div
-          className={`w-3.5 h-3.5 rounded-full bg-emerald-400 border-2 border-slate-950 shadow-sm transition-transform duration-100 ${
-            isDragging ? 'scale-125 bg-emerald-300' : 'scale-100 group-hover:scale-125'
+          className={`w-3.5 h-3.5 rounded-full border-2 border-slate-950 shadow-sm transition-transform duration-100 ${
+            isDragging ? 'scale-125 bg-emerald-400' : 'scale-100 bg-emerald-500 group-hover:scale-125 group-hover:bg-emerald-400'
           }`}
         />
       </div>
