@@ -24,6 +24,7 @@ import { renderDopamineFrame } from '../engine/dopamineCanvas';
 import { getPlaybackStatsAtTime } from '../engine/timelineBuilder';
 import { globalSoundEngine } from '../engine/soundEngine';
 import { ExportDialog } from './ExportDialog';
+import { DebugReportModal } from './DebugReportModal';
 import { TimelineScrubber } from './TimelineScrubber';
 import { SpeedSlider } from './SpeedSlider';
 import { VideoAspectRatio, ExportProgress, ExportConfig, ExportFormat, MapStyleKey } from '../types/export';
@@ -32,6 +33,7 @@ import { exportToGif } from '../engine/gifExporter';
 import { exportToApng } from '../engine/apngExporter';
 import { Language, translations, formatLocalizedDate } from '../i18n/translations';
 import { logToTerminal } from '../services/logger';
+import { ActualMapSnapshot } from '../services/debugReportBuilder';
 
 interface PlayerProps {
   timeline: TimelineData;
@@ -155,6 +157,14 @@ export const Player: React.FC<PlayerProps> = ({
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [downloadFilename, setDownloadFilename] = useState('');
+
+  // Diagnostic debug modal state (Shift+D / Ctrl+Alt+D)
+  const [isDebugOpen, setIsDebugOpen] = useState(false);
+  const [debugMapSnapshot, setDebugMapSnapshot] = useState<ActualMapSnapshot | null>(null);
+  const [debugViewport, setDebugViewport] = useState<{ width: number; height: number }>({
+    width: 1280,
+    height: 720,
+  });
 
   // Free map exploration state during pause
   const [isUserExploring, setIsUserExploring] = useState(false);
@@ -803,17 +813,82 @@ export const Player: React.FC<PlayerProps> = ({
     }
   };
 
-  // Keyboard shortcut for space play/pause
+  const openDebugModal = useCallback(() => {
+    setIsPlaying(false);
+
+    const rect = mapContainerRef.current?.getBoundingClientRect();
+    if (rect && rect.width > 0 && rect.height > 0) {
+      setDebugViewport({ width: rect.width, height: rect.height });
+    }
+
+    const map = mapRef.current;
+    if (map) {
+      const center = map.getCenter();
+      let bounds: ActualMapSnapshot['bounds'];
+      try {
+        const b = map.getBounds();
+        bounds = {
+          west: b.getWest(),
+          south: b.getSouth(),
+          east: b.getEast(),
+          north: b.getNorth(),
+        };
+      } catch {
+        bounds = undefined;
+      }
+
+      setDebugMapSnapshot({
+        center: [center.lng, center.lat],
+        zoom: map.getZoom(),
+        pitch: map.getPitch(),
+        bearing: map.getBearing(),
+        bounds,
+        areTilesLoaded: map.areTilesLoaded(),
+      });
+    } else {
+      setDebugMapSnapshot(null);
+    }
+
+    setIsDebugOpen(true);
+  }, []);
+
+  // Keyboard shortcuts: Space (play/pause), Shift+D / Ctrl+Alt+D (diagnostic debug modal)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && !isExportOpen) {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const isDebugShortcut =
+        e.code === 'KeyD' &&
+        ((e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) ||
+          (e.ctrlKey && e.altKey && !e.shiftKey && !e.metaKey));
+
+      if (isDebugShortcut && !isExportOpen) {
+        e.preventDefault();
+        if (isDebugOpen) {
+          setIsDebugOpen(false);
+        } else {
+          openDebugModal();
+        }
+        return;
+      }
+
+      if (e.code === 'Space' && !isExportOpen && !isDebugOpen) {
         e.preventDefault();
         handleTogglePlay();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [handleTogglePlay, isExportOpen]);
+  }, [handleTogglePlay, isExportOpen, isDebugOpen, openDebugModal]);
 
   // Playful magnetic dodge of the big center play button (a few pixels away from the cursor)
   useEffect(() => {
@@ -1173,6 +1248,23 @@ export const Player: React.FC<PlayerProps> = ({
         onSelectMapStyle={handleStyleChange}
         locale={locale}
         initialSpeed={playbackSpeed}
+      />
+
+      {/* Keyboard-triggered diagnostic debug export modal (Shift+D / Ctrl+Alt+D) */}
+      <DebugReportModal
+        isOpen={isDebugOpen}
+        onClose={() => setIsDebugOpen(false)}
+        timeline={timeline}
+        currentTime={currentTime}
+        onSeekToTime={(targetT) => handleSeek(targetT)}
+        username={username}
+        playbackSpeed={playbackSpeed}
+        mapStyle={mapStyleKey}
+        isUserExploring={isUserExploring}
+        viewportWidth={debugViewport.width}
+        viewportHeight={debugViewport.height}
+        actualMap={debugMapSnapshot}
+        locale={locale}
       />
     </div>
   );
