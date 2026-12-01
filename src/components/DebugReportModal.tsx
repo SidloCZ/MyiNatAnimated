@@ -480,6 +480,7 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
                       onClick={(e) => {
                         e.stopPropagation();
                         onSeekToTime(row.t);
+                        onClose();
                       }}
                       title={isCs ? `Skočit na ${row.t.toFixed(2)}\u00A0s` : `Seek to ${row.t.toFixed(2)}s`}
                       className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-emerald-400 transition shrink-0 cursor-pointer"

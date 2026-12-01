@@ -190,15 +190,19 @@ export function analyzeTimelineWindow(params: {
     const dtFromPrev = prevEv ? ev.t - prevEv.t : ev.t;
     const distKmFromPrev = prevEv ? calculateDistanceKm(prevEv.coordinates, ev.coordinates) : 0;
 
+    const prevT = prevEv ? prevEv.t : 0;
     let flightInfo: DebugEventRow['flightInfo'] = null;
     for (const kf of timeline.cameraKeyframes) {
-      if (kf.flight && Math.abs(kf.t + kf.flight.duration - ev.t) < 0.05) {
-        flightInfo = {
-          duration: kf.flight.duration,
-          zoomDip: kf.flight.zoomDip,
-          targetZoom: kf.flight.targetZoom,
-        };
-        break;
+      if (kf.flight) {
+        const arrivalT = kf.t + kf.flight.duration;
+        if (arrivalT >= prevT - 0.05 && arrivalT <= ev.t + 0.05) {
+          flightInfo = {
+            duration: kf.flight.duration,
+            zoomDip: kf.flight.zoomDip,
+            targetZoom: kf.flight.targetZoom,
+          };
+          break;
+        }
       }
     }
 
@@ -357,8 +361,9 @@ export function formatDebugReportMarkdown(input: {
       const xyDesc = Number.isFinite(r.dropScreen.x)
         ? `(${Math.round(r.dropScreen.x)}, ${Math.round(r.dropScreen.y)})`
         : '(behind)';
+      const accDesc = r.positionalAccuracy !== null ? `acc=${r.positionalAccuracy}m` : 'acc=n/a';
       lines.push(
-        `- **#${r.displayNumber} [${labels.join(', ')}]** obs=${r.obsId} (*${r.taxonName}*, ${r.dateStr}) at t=${r.t.toFixed(2)}s | dt=+${r.dtFromPrev.toFixed(2)}s | dist=${r.distKmFromPrev.toFixed(2)} km | ${flightDesc} | dropXY=${xyDesc} [${r.dropScreen.offsetSummary}] | obscured=${r.isObscured} (acc=${r.positionalAccuracy ?? 'n/a'}m) | coords=[${r.coordinates[0].toFixed(5)}, ${r.coordinates[1].toFixed(5)}]`
+        `- **#${r.displayNumber} [${labels.join(', ')}]** obs=${r.obsId} (*${r.taxonName}*, ${r.dateStr}) at t=${r.t.toFixed(2)}s | dt=+${r.dtFromPrev.toFixed(2)}s | dist=${r.distKmFromPrev.toFixed(2)} km | ${flightDesc} | dropXY=${xyDesc} [${r.dropScreen.offsetSummary}] | obscured=${r.isObscured} (${accDesc}) | coords=[${r.coordinates[0].toFixed(5)}, ${r.coordinates[1].toFixed(5)}]`
       );
     }
     lines.push('');

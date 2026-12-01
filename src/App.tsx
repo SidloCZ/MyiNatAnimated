@@ -4,15 +4,14 @@ import { InatObservation, HighlightItem } from './types/inat';
 import { TimelineData } from './types/timeline';
 import { PreloadedSprites, preloadSprites } from './engine/spriteAtlas';
 import { pickSuggestedHighlights, getRecommendedHighlightCounts } from './services/highlightScorer';
-import { buildTimeline } from './engine/timelineBuilder';
-import { preloadMapTiles } from './engine/tilePreloader';
+import { buildTimeline, computeAutoPacing } from './engine/timelineBuilder';
 import { getTaxonVisuals } from './assets/icons/taxaIcons';
 import { isObservationObscured, getObservationPhotoUrl } from './services/inatApi';
 import { findIsolatedObservationIds, filterIsolatedObservations } from './services/spatialFilter';
 import { SearchForm } from './components/SearchForm';
 import { HighlightPicker } from './components/HighlightPicker';
 import { PrepareProgress } from './components/PrepareProgress';
-import { Player, MAP_STYLES } from './components/Player';
+import { Player } from './components/Player';
 import { AppLogo } from './components/AppLogo';
 import { Language, detectDefaultLanguage, translations } from './i18n/translations';
 import { getFeedbackIssueUrl } from './services/feedback';
@@ -188,14 +187,22 @@ export function App() {
     // Slight delay so UI renders the progress card
     await new Promise(r => setTimeout(r, 60));
 
-    // 1. Build timeline using active observations
+    // 1. Build initial timeline with smart Auto pacing preset
+    const highlightCount = activeObservations.filter((o) => selectedHighlightIds.has(o.id)).length;
+    const autoPacing = computeAutoPacing(activeObservations, highlightCount, sequenceType);
     const tl = buildTimeline(activeObservations, {
-      targetDurationSeconds: 32,
       selectedHighlightIds,
       sequenceType,
+      pointsPerSecond: autoPacing.pointsPerSecond,
+      flightSpeedMultiplier: autoPacing.flightSpeedMultiplier,
+      highlightPauseSeconds: autoPacing.cardDurationSeconds,
+      sequenceBaseZoom: autoPacing.sequenceBaseZoom,
+      sequenceZoomRate: autoPacing.sequenceZoomRate,
+      viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1280,
+      viewportHeight: typeof window !== 'undefined' ? window.innerHeight : 720,
     });
     setTimeline(tl);
-    setPreparePercent(25);
+    setPreparePercent(30);
     setPrepareStatus(t.prepareSprites);
 
     await new Promise(r => setTimeout(r, 60));
@@ -235,15 +242,9 @@ export function App() {
 
     setPrepareStatus(t.preparePhotoSprites);
     const loadedSprites = await preloadSprites(visualsList, photosToLoad, (p) => {
-      setPreparePercent(25 + Math.round(p * 30));
+      setPreparePercent(30 + Math.round(p * 68));
     });
     setSprites(loadedSprites);
-
-    // 3. Preload map tiles along the entire animation path so there is no dark flicker during playback
-    setPrepareStatus(t.prepareMapTiles);
-    await preloadMapTiles(tl.cameraKeyframes, MAP_STYLES.dark.style, (p: number) => {
-      setPreparePercent(55 + Math.round(p * 43));
-    });
 
     setPreparePercent(100);
     setPrepareStatus(t.prepareDone);
@@ -349,6 +350,9 @@ export function App() {
           <Player
             locale={language}
             timeline={timeline}
+            observations={activeObservations}
+            selectedHighlightIds={selectedHighlightIds}
+            sequenceType={sequenceType}
             sprites={sprites}
             username={username}
             onBack={() => setStep('highlights')}

@@ -1,6 +1,7 @@
 import maplibregl from 'maplibre-gl';
 import { CameraKeyframe } from '../types/timeline';
 import { interpolateCamera } from './cameraDirector';
+import { lngLatToMercator } from './projectionClip';
 
 export interface WarmupOptions {
   onProgress?: (progress: number) => void;
@@ -11,25 +12,39 @@ export interface WarmupOptions {
 
 /**
  * Reliably waits for MapLibre to settle and render all tiles in the current viewport.
- * Does not prematurely return on stale areTilesLoaded checks.
  */
 export function waitForMapIdle(map: maplibregl.Map, timeoutMs = 1200): Promise<void> {
   return new Promise((resolve) => {
     let done = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let rafId: number | null = null;
 
     const cleanup = () => {
       if (!done) {
         done = true;
         map.off('idle', onIdle);
-        clearTimeout(timer);
+        if (timer !== null) clearTimeout(timer);
+        if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(rafId);
+        }
         resolve();
       }
     };
 
     const onIdle = () => cleanup();
-    const timer = setTimeout(cleanup, timeoutMs);
-
+    timer = setTimeout(cleanup, timeoutMs);
     map.once('idle', onIdle);
+
+    // Wait at least one paint frame before trusting areTilesLoaded(), then resolve early if ready
+    if (typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(() => {
+        setTimeout(() => {
+          if (!done && map.loaded() && map.areTilesLoaded()) {
+            cleanup();
+          }
+        }, 45);
+      });
+    }
   });
 }
 
@@ -60,9 +75,7 @@ export function waitForStyleLoad(map: maplibregl.Map, timeoutMs = 3500): Promise
         cleanup();
       }
     };
-    const onError = () => {
-      cleanup();
-    };
+    const onError = () => cleanup();
 
     const timer = setTimeout(cleanup, timeoutMs);
 
@@ -73,9 +86,56 @@ export function waitForStyleLoad(map: maplibregl.Map, timeoutMs = 3500): Promise
 }
 
 /**
+ * Extracts deduplicated spatial viewpoints covering the start, flight peaks/descents,
+ * arrival clusters, and local camera keyframes.
+ */
+export function collectWarmupViewpoints(
+  keyframes: CameraKeyframe[],
+  maxSamples = 28
+): CameraKeyframe[] {
+  if (keyframes.length === 0) return [];
+
+  const candidates: CameraKeyframe[] = [keyframes[0]];
+
+  for (const kf of keyframes) {
+    if (kf.flight && kf.flight.duration > 0) {
+      for (const u of [0.25, 0.5, 0.8, 1.0]) {
+        candidates.push(interpolateCamera(keyframes, kf.t + u * kf.flight.duration));
+      }
+    } else {
+      candidates.push(kf);
+    }
+  }
+
+  const seenBuckets = new Set<string>();
+  const unique: CameraKeyframe[] = [];
+
+  for (const vp of candidates) {
+    const zBucket = Math.round(vp.zoom);
+    const [mx, my] = lngLatToMercator(vp.center);
+    const scale = Math.pow(2, Math.max(0, zBucket - 1));
+    const bucketKey = `${zBucket}:${Math.floor(mx * scale)}:${Math.floor(my * scale)}`;
+    if (!seenBuckets.has(bucketKey)) {
+      seenBuckets.add(bucketKey);
+      unique.push(vp);
+    }
+  }
+
+  if (unique.length <= maxSamples) {
+    return unique;
+  }
+
+  // Uniformly thin while preserving first and last viewpoints
+  const thinned: CameraKeyframe[] = [];
+  for (let i = 0; i < maxSamples; i++) {
+    const idx = Math.round((i / (maxSamples - 1)) * (unique.length - 1));
+    thinned.push(unique[idx]);
+  }
+  return thinned;
+}
+
+/**
  * Pre-warms map tiles directly on an active MapLibre instance along the camera trajectory.
- * Ensures vector/raster tiles are downloaded, decoded in workers, and retained in GPU/WebGL memory
- * before the animation begins.
  */
 export async function warmupMapTiles(
   map: maplibregl.Map,
@@ -87,17 +147,11 @@ export async function warmupMapTiles(
     return;
   }
 
-  const totalTime = keyframes[keyframes.length - 1].t;
-  const sampleCount = options?.samples || Math.min(12, Math.max(6, Math.round(totalTime / 2.5)));
-  const sampledKeyframes: CameraKeyframe[] = [];
-
-  for (let i = 0; i <= sampleCount; i++) {
-    const sampleT = (i / sampleCount) * totalTime;
-    sampledKeyframes.push(interpolateCamera(keyframes, sampleT));
-  }
+  const maxSamples = options?.samples ?? 28;
+  const sampledKeyframes = collectWarmupViewpoints(keyframes, maxSamples);
 
   const total = sampledKeyframes.length;
-  const timeoutMs = options?.timeoutPerStepMs ?? 700;
+  const timeoutMs = options?.timeoutPerStepMs ?? 750;
 
   for (let i = 0; i < total; i++) {
     if (options?.shouldCancel?.()) {
@@ -168,7 +222,7 @@ export async function preloadMapTiles(
       bearing: initial.bearing,
       interactive: false,
       attributionControl: false,
-      maxTileCacheSize: 3000,
+      maxTileCacheSize: 4500,
       renderWorldCopies: false,
     });
 

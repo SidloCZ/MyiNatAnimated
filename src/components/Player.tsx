@@ -16,27 +16,36 @@ import {
   ChevronDown,
   Check,
 } from 'lucide-react';
-import { TimelineData } from '../types/timeline';
+import { InatObservation } from '../types/inat';
+import { TimelineData, TimelinePacingSettings } from '../types/timeline';
 import { PreloadedSprites } from '../engine/spriteAtlas';
 import { interpolateCamera } from '../engine/cameraDirector';
 import { warmupMapTiles, waitForMapIdle, waitForStyleLoad } from '../engine/tilePreloader';
 import { renderDopamineFrame } from '../engine/dopamineCanvas';
-import { getPlaybackStatsAtTime } from '../engine/timelineBuilder';
+import {
+  buildTimeline,
+  computeAutoPacing,
+  getPlaybackStatsAtTime,
+} from '../engine/timelineBuilder';
 import { globalSoundEngine } from '../engine/soundEngine';
 import { ExportDialog } from './ExportDialog';
 import { DebugReportModal } from './DebugReportModal';
 import { TimelineScrubber } from './TimelineScrubber';
 import { SpeedSlider } from './SpeedSlider';
+import { TimingControlsPopover } from './TimingControlsPopover';
 import { VideoAspectRatio, ExportProgress, ExportConfig, ExportFormat, MapStyleKey } from '../types/export';
 import { exportToMp4 } from '../engine/videoExporter';
 import { exportToGif } from '../engine/gifExporter';
 import { exportToApng } from '../engine/apngExporter';
 import { Language, translations, formatLocalizedDate } from '../i18n/translations';
 import { logToTerminal } from '../services/logger';
-import { ActualMapSnapshot } from '../services/debugReportBuilder';
+import { ActualMapSnapshot, findPivotEventIndex } from '../services/debugReportBuilder';
 
 interface PlayerProps {
   timeline: TimelineData;
+  observations?: InatObservation[];
+  selectedHighlightIds?: Set<number>;
+  sequenceType?: 'observed' | 'created';
   sprites: PreloadedSprites;
   username: string;
   onBack: () => void;
@@ -89,7 +98,10 @@ const disableMapInteractions = (m: maplibregl.Map | null) => {
 };
 
 export const Player: React.FC<PlayerProps> = ({
-  timeline,
+  timeline: timelineProp,
+  observations,
+  selectedHighlightIds,
+  sequenceType = 'observed',
   sprites,
   username,
   onBack,
@@ -97,10 +109,67 @@ export const Player: React.FC<PlayerProps> = ({
 }) => {
   const t = translations[locale];
   const currentExportAspectRatioRef = useRef<VideoAspectRatio>('16:9');
+  const activeExportTimelineRef = useRef<TimelineData | null>(null);
 
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    height: typeof window !== 'undefined' ? Math.round(window.innerHeight * 0.72) : 720,
+  }));
+
+  const highlightCount = useMemo(() => {
+    if (!observations) return 0;
+    return observations.filter((o) => selectedHighlightIds?.has(o.id)).length;
+  }, [observations, selectedHighlightIds]);
+
+  const autoPreset = useMemo<TimelinePacingSettings>(() => {
+    if (observations && observations.length > 0) {
+      return computeAutoPacing(observations, highlightCount, sequenceType);
+    }
+    return {
+      isAuto: true,
+      pointsPerSecond: 3.0,
+      flightSpeedMultiplier: 1.0,
+      cardDurationSeconds: timelineProp.cardDurationSeconds ?? 2.0,
+      sequenceBaseZoom: 14.1,
+      sequenceZoomRate: 0.12,
+    };
+  }, [observations, highlightCount, sequenceType, timelineProp.cardDurationSeconds]);
+
+  const [pacingSettings, setPacingSettings] = useState<TimelinePacingSettings>(autoPreset);
+
+  useEffect(() => {
+    setPacingSettings((prev) => (prev.isAuto ? autoPreset : prev));
+  }, [autoPreset]);
+
+  const timeline = useMemo(() => {
+    if (!observations || observations.length === 0) return timelineProp;
+    return buildTimeline(observations, {
+      selectedHighlightIds,
+      sequenceType,
+      pointsPerSecond: pacingSettings.pointsPerSecond,
+      flightSpeedMultiplier: pacingSettings.flightSpeedMultiplier,
+      highlightPauseSeconds: pacingSettings.cardDurationSeconds,
+      sequenceBaseZoom: pacingSettings.sequenceBaseZoom,
+      sequenceZoomRate: pacingSettings.sequenceZoomRate,
+      viewportWidth: viewportSize.width,
+      viewportHeight: viewportSize.height,
+    });
+  }, [
+    observations,
+    timelineProp,
+    selectedHighlightIds,
+    sequenceType,
+    pacingSettings,
+    viewportSize.width,
+    viewportSize.height,
+  ]);
+
+  const timelineRef = useRef(timeline);
+  timelineRef.current = timeline;
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMapReady, setIsMapReady] = useState(false);
@@ -117,6 +186,12 @@ export const Player: React.FC<PlayerProps> = ({
   mapStyleKeyRef.current = mapStyleKey;
   const [isStyleMenuOpen, setIsStyleMenuOpen] = useState(false);
   const styleMenuRef = useRef<HTMLDivElement>(null);
+  const [isPacingMenuOpen, setIsPacingMenuOpen] = useState(false);
+  const mapPointerDownRef = useRef<{
+    x: number;
+    y: number;
+    time: number;
+  } | null>(null);
 
   // Close the map style menu on outside click or Escape
   useEffect(() => {
@@ -245,21 +320,21 @@ export const Player: React.FC<PlayerProps> = ({
     if (seq !== styleChangeSeqRef.current) return;
 
     // Warm up map tiles along the entire flight path for the newly selected style
-    await warmupMapTiles(map, timeline.cameraKeyframes, {
+    await warmupMapTiles(map, timelineRef.current.cameraKeyframes, {
       onProgress: (p) => {
         if (seq === styleChangeSeqRef.current) {
           setBufferProgress(Math.round(p * 100));
         }
       },
       shouldCancel: () => cancelBufferingRef.current || seq !== styleChangeSeqRef.current,
-      samples: Math.min(14, Math.max(8, timeline.cameraKeyframes.length)),
-      timeoutPerStepMs: 700,
+      samples: 28,
+      timeoutPerStepMs: 750,
     });
 
     if (seq !== styleChangeSeqRef.current) return;
 
     // Restore camera to current time position
-    const currentKf = interpolateCamera(timeline.cameraKeyframes, currentTimeRef.current || 0);
+    const currentKf = interpolateCamera(timelineRef.current.cameraKeyframes, currentTimeRef.current || 0);
     map.jumpTo({
       center: currentKf.center,
       zoom: currentKf.zoom,
@@ -288,11 +363,20 @@ export const Player: React.FC<PlayerProps> = ({
     }
   }, [isPlaying, isFlyingBack, isBuffering, isMapReady]);
 
-  // Initialize MapLibre
+  // Initialize MapLibre (mount-only so live pacing slider changes never destroy WebGL map)
   useEffect(() => {
     if (!mapContainerRef.current) return;
 
-    const initialKeyframe = timeline.cameraKeyframes[0] || {
+    const initialRect = mapContainerRef.current.getBoundingClientRect();
+    if (initialRect.width > 0 && initialRect.height > 0) {
+      setViewportSize({
+        width: Math.round(initialRect.width),
+        height: Math.round(initialRect.height),
+      });
+    }
+
+    const initialTimeline = timelineRef.current;
+    const initialKeyframe = initialTimeline.cameraKeyframes[0] || {
       center: [15.47, 49.81],
       zoom: 7,
       pitch: 20,
@@ -308,7 +392,7 @@ export const Player: React.FC<PlayerProps> = ({
       bearing: initialKeyframe.bearing,
       interactive: true,
       attributionControl: false,
-      maxTileCacheSize: 3000,
+      maxTileCacheSize: 4500,
       renderWorldCopies: false,
       preserveDrawingBuffer: true,
     });
@@ -342,11 +426,11 @@ export const Player: React.FC<PlayerProps> = ({
 
     map.once('load', async () => {
       // Warm up map tiles along the flight trajectory directly on this map instance
-      await warmupMapTiles(map, timeline.cameraKeyframes, {
+      await warmupMapTiles(map, timelineRef.current.cameraKeyframes, {
         onProgress: (p) => setBufferProgress(Math.round(p * 100)),
         shouldCancel: () => cancelBufferingRef.current,
-        samples: 10,
-        timeoutPerStepMs: 600,
+        samples: 28,
+        timeoutPerStepMs: 750,
       });
 
       if (!cancelBufferingRef.current) {
@@ -364,9 +448,9 @@ export const Player: React.FC<PlayerProps> = ({
       map.remove();
       mapRef.current = null;
     };
-  }, [timeline]);
+  }, []);
 
-  // Sync canvas size with map container
+  // Sync canvas size and viewport dimensions with map container
   const updateCanvasSize = useCallback(() => {
     const canvas = canvasRef.current;
     const container = mapContainerRef.current;
@@ -376,6 +460,16 @@ export const Player: React.FC<PlayerProps> = ({
     const dpr = window.devicePixelRatio || 1;
     canvas.width = rect.width * dpr;
     canvas.height = rect.height * dpr;
+
+    if (rect.width > 0 && rect.height > 0) {
+      const nextW = Math.round(rect.width);
+      const nextH = Math.round(rect.height);
+      setViewportSize((prev) =>
+        Math.abs(prev.width - nextW) > 4 || Math.abs(prev.height - nextH) > 4
+          ? { width: nextW, height: nextH }
+          : prev
+      );
+    }
   }, []);
 
   useEffect(() => {
@@ -393,17 +487,19 @@ export const Player: React.FC<PlayerProps> = ({
       const dt = (wallNow - lastWallTimeRef.current) / 1000;
       lastWallTimeRef.current = wallNow;
 
+      const activeTl = timelineRef.current;
+
       if (isPlayingRef.current && isMapReadyRef.current) {
         let nextTime = currentTimeRef.current + dt * speedRef.current;
-        if (nextTime >= timeline.duration) {
-          nextTime = timeline.duration;
+        if (nextTime >= activeTl.duration) {
+          nextTime = activeTl.duration;
           setIsPlaying(false);
         }
         currentTimeRef.current = nextTime;
         setCurrentTime(nextTime);
 
         // Sound cues trigger
-        const cues = timeline.soundCues;
+        const cues = activeTl.soundCues;
         while (
           lastPlayedCueIndexRef.current + 1 < cues.length &&
           cues[lastPlayedCueIndexRef.current + 1].t <= nextTime
@@ -418,7 +514,7 @@ export const Player: React.FC<PlayerProps> = ({
       const canvas = canvasRef.current;
       if (map && canvas) {
         if (isPlayingRef.current) {
-          const cam = interpolateCamera(timeline.cameraKeyframes, currentTimeRef.current);
+          const cam = interpolateCamera(activeTl.cameraKeyframes, currentTimeRef.current);
           map.jumpTo({
             center: cam.center,
             zoom: cam.zoom,
@@ -441,7 +537,7 @@ export const Player: React.FC<PlayerProps> = ({
             ctx,
             width: w,
             height: h,
-            timeline,
+            timeline: activeTl,
             t: currentTimeRef.current,
             project: (coord) => {
               const p = map.project(coord);
@@ -471,7 +567,7 @@ export const Player: React.FC<PlayerProps> = ({
     return () => {
       if (animFrameIdRef.current) cancelAnimationFrame(animFrameIdRef.current);
     };
-  }, [timeline, sprites]);
+  }, [sprites]);
 
   const handleSeek = useCallback(
     (newTime: number) => {
@@ -602,12 +698,70 @@ export const Player: React.FC<PlayerProps> = ({
     }
   };
 
+  const handlePacingChange = useCallback(
+    (nextPacing: TimelinePacingSettings) => {
+      const prevTl = timelineRef.current;
+      const prevTime = currentTimeRef.current;
+
+      setPacingSettings(nextPacing);
+
+      if (!observations || observations.length === 0) return;
+
+      const nextTl = buildTimeline(observations, {
+        selectedHighlightIds,
+        sequenceType,
+        pointsPerSecond: nextPacing.pointsPerSecond,
+        flightSpeedMultiplier: nextPacing.flightSpeedMultiplier,
+        highlightPauseSeconds: nextPacing.cardDurationSeconds,
+        sequenceBaseZoom: nextPacing.sequenceBaseZoom,
+        sequenceZoomRate: nextPacing.sequenceZoomRate,
+        viewportWidth: viewportSize.width,
+        viewportHeight: viewportSize.height,
+      });
+
+      let newTime = 0;
+      if (prevTime > 0 && prevTl.events.length > 0 && nextTl.events.length > 0) {
+        if (prevTime >= prevTl.duration) {
+          newTime = nextTl.duration;
+        } else {
+          const pivotIdx = findPivotEventIndex(prevTl.events, prevTime);
+          if (pivotIdx >= 0 && pivotIdx < nextTl.events.length) {
+            const dtOffset = Math.max(0, prevTime - prevTl.events[pivotIdx].t);
+            newTime = Math.min(nextTl.duration, nextTl.events[pivotIdx].t + Math.min(0.2, dtOffset));
+          }
+        }
+      }
+
+      currentTimeRef.current = newTime;
+      setCurrentTime(newTime);
+
+      let idx = -1;
+      while (idx + 1 < nextTl.soundCues.length && nextTl.soundCues[idx + 1].t <= newTime) {
+        idx++;
+      }
+      lastPlayedCueIndexRef.current = idx;
+
+      const map = mapRef.current;
+      if (map && !isUserExploringRef.current) {
+        const cam = interpolateCamera(nextTl.cameraKeyframes, newTime);
+        map.jumpTo({
+          center: cam.center,
+          zoom: cam.zoom,
+          pitch: cam.pitch,
+          bearing: cam.bearing,
+        });
+      }
+    },
+    [observations, selectedHighlightIds, sequenceType, viewportSize.width, viewportSize.height]
+  );
+
   // Offline frame renderer for deterministic video, GIF and APNG export
   const renderFrameForExport = async (timeSec: number, targetCanvas: HTMLCanvasElement) => {
     const map = mapRef.current;
     if (!map) return;
 
-    const cam = interpolateCamera(timeline.cameraKeyframes, timeSec);
+    const exportTl = activeExportTimelineRef.current || timelineRef.current;
+    const cam = interpolateCamera(exportTl.cameraKeyframes, timeSec);
     map.jumpTo({
       center: cam.center,
       zoom: cam.zoom,
@@ -671,7 +825,7 @@ export const Player: React.FC<PlayerProps> = ({
       ctx: targetCtx,
       width: targetW,
       height: targetH,
-      timeline,
+      timeline: exportTl,
       t: timeSec,
       project: (coord) => {
         const p = map.project(coord);
@@ -750,19 +904,43 @@ export const Player: React.FC<PlayerProps> = ({
       speed,
     };
 
+    const exportViewport =
+      aspectRatio === '9:16'
+        ? { w: 540, h: 960 }
+        : aspectRatio === '1:1'
+        ? { w: 720, h: 720 }
+        : { w: 1280, h: 720 };
+
+    const exportTimeline =
+      observations && observations.length > 0
+        ? buildTimeline(observations, {
+            selectedHighlightIds,
+            sequenceType,
+            pointsPerSecond: pacingSettings.pointsPerSecond,
+            flightSpeedMultiplier: pacingSettings.flightSpeedMultiplier,
+            highlightPauseSeconds: pacingSettings.cardDurationSeconds,
+            sequenceBaseZoom: pacingSettings.sequenceBaseZoom,
+            sequenceZoomRate: pacingSettings.sequenceZoomRate,
+            viewportWidth: exportViewport.w,
+            viewportHeight: exportViewport.h,
+          })
+        : timelineRef.current;
+
+    activeExportTimelineRef.current = exportTimeline;
+
     try {
       let blob: Blob;
       if (format === 'mp4') {
         blob = await exportToMp4(
-          timeline.duration,
-          timeline.soundCues,
+          exportTimeline.duration,
+          exportTimeline.soundCues,
           config,
           renderFrameForExport,
           setExportProgress
         );
       } else if (format === 'gif') {
         blob = await exportToGif(
-          timeline.duration,
+          exportTimeline.duration,
           renderFrameForExport,
           setExportProgress,
           15,
@@ -772,7 +950,7 @@ export const Player: React.FC<PlayerProps> = ({
         );
       } else {
         blob = await exportToApng(
-          timeline.duration,
+          exportTimeline.duration,
           renderFrameForExport,
           setExportProgress,
           15,
@@ -966,13 +1144,67 @@ export const Player: React.FC<PlayerProps> = ({
       if (rafId) cancelAnimationFrame(rafId);
       if (centerPlayRef.current) centerPlayRef.current.style.transform = '';
     };
-  }, [isBuffering, isMapReady, isPlaying, isUserExploring, isFlyingBack]);
+  }, [
+    isBuffering,
+    isMapReady,
+    isPlaying,
+    isUserExploring,
+    isFlyingBack,
+    isPacingMenuOpen,
+    isStyleMenuOpen,
+    isExportOpen,
+    isDebugOpen,
+  ]);
+
+  const handleMapPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (
+      e.button !== 0 ||
+      isBuffering ||
+      !isMapReady ||
+      isFlyingBack ||
+      isPacingMenuOpen ||
+      isStyleMenuOpen ||
+      isExportOpen ||
+      isDebugOpen
+    ) {
+      mapPointerDownRef.current = null;
+      return;
+    }
+    mapPointerDownRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      time: performance.now(),
+    };
+  };
+
+  const handleMapPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = mapPointerDownRef.current;
+    mapPointerDownRef.current = null;
+    if (!start || e.button !== 0 || isBuffering || !isMapReady || isFlyingBack) {
+      return;
+    }
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    const dist = Math.hypot(dx, dy);
+    const elapsed = performance.now() - start.time;
+    if (dist <= 6 && elapsed < 450) {
+      handleTogglePlay();
+    }
+  };
 
   return (
     <div className="relative w-full h-[85vh] sm:h-[88vh] rounded-2xl overflow-hidden border border-slate-800 shadow-2xl bg-slate-950 flex flex-col select-none">
       {/* Map and Canvas Viewport */}
-      <div className="relative flex-1 w-full h-full overflow-hidden">
-        <div ref={mapContainerRef} className="absolute inset-0 w-full h-full" />
+      <div className="relative z-10 flex-1 w-full h-full overflow-hidden">
+        <div
+          ref={mapContainerRef}
+          onPointerDown={handleMapPointerDown}
+          onPointerUp={handleMapPointerUp}
+          onPointerCancel={() => {
+            mapPointerDownRef.current = null;
+          }}
+          className={`absolute inset-0 w-full h-full ${isPlaying ? 'cursor-pointer' : ''}`}
+        />
         <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
 
         {/* Map Tile Preload / Warmup Overlay */}
@@ -1019,8 +1251,16 @@ export const Player: React.FC<PlayerProps> = ({
           </div>
         )}
 
-        {/* Big Center Play Button (zobrazí se po načtení mapových podkladů při pozastaveném přehrávání, pokud uživatel mapou nepohybuje) */}
-        {!isBuffering && isMapReady && !isPlaying && !isUserExploring && !isFlyingBack && (
+        {/* Big Center Play Button (zobrazí se po načtení mapových podkladů při pozastaveném přehrávání, pokud uživatel mapou nepohybuje ani nemá otevřené okno ovládání) */}
+        {!isBuffering &&
+          isMapReady &&
+          !isPlaying &&
+          !isUserExploring &&
+          !isFlyingBack &&
+          !isPacingMenuOpen &&
+          !isStyleMenuOpen &&
+          !isExportOpen &&
+          !isDebugOpen && (
           <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none animate-in fade-in zoom-in-95 duration-200">
             <div ref={centerPlayRef} className="will-change-transform">
               <button
@@ -1147,7 +1387,7 @@ export const Player: React.FC<PlayerProps> = ({
       </div>
 
       {/* Floating Bottom Player Controls */}
-      <div className="p-4 bg-slate-950/95 border-t border-slate-800/80 backdrop-blur-md flex flex-col gap-3">
+      <div className="relative z-30 p-4 bg-slate-950/95 border-t border-slate-800/80 backdrop-blur-md flex flex-col gap-3">
         {/* Scrubber timeline bar */}
         <div className="flex items-center gap-3">
           <span className="text-xs tabular-nums text-slate-400 w-10 text-right">
@@ -1204,6 +1444,17 @@ export const Player: React.FC<PlayerProps> = ({
               onChange={setPlaybackSpeed}
               compact
               resetTooltip={t.resetSpeedTooltip}
+            />
+
+            {/* Pacing & card duration popover */}
+            <TimingControlsPopover
+              value={pacingSettings}
+              autoPreset={autoPreset}
+              totalDuration={timeline.duration}
+              onChange={handlePacingChange}
+              onOpenChange={setIsPacingMenuOpen}
+              disabled={isFlyingBack}
+              locale={locale}
             />
           </div>
 

@@ -41,6 +41,15 @@ export interface SoundCue {
   gain?: number;
 }
 
+export interface TimelinePacingSettings {
+  isAuto: boolean;
+  pointsPerSecond: number; // Point placement rate within clusters (1.0 .. 20.0)
+  flightSpeedMultiplier: number; // Camera flight speed multiplier (0.4 .. 2.5)
+  cardDurationSeconds: number; // Highlight card display duration in seconds (0.5 .. 6.0)
+  sequenceBaseZoom: number; // Base zoom level on local sequences (12.0 .. 16.5)
+  sequenceZoomRate: number; // Gradual zoom-in rate while staying over a sequence (0.0 .. 0.6 zoom/s)
+}
+
 export interface TimelineData {
   duration: number; // Total length in seconds
   realStartDate: string;
@@ -48,6 +57,7 @@ export interface TimelineData {
   events: ObsEvent[];
   cameraKeyframes: CameraKeyframe[];
   soundCues: SoundCue[];
+  cardDurationSeconds?: number;
   stats: {
     totalObservations: number;
     totalSpecies: number;
