@@ -242,7 +242,7 @@ export const SearchForm: React.FC<SearchFormProps> = ({
     setIsCalendarOpen(false);
     const cleanUsername = username.trim();
     if (!cleanUsername) {
-      setErrorText(locale === 'cs' ? 'Zadejte prosím uživatelské jméno na iNaturalistu.' : 'Please enter an iNaturalist username.');
+      setErrorText(t.usernameRequired);
       return;
     }
 
@@ -274,11 +274,7 @@ export const SearchForm: React.FC<SearchFormProps> = ({
         locale,
         maxObservations: 50000,
         onProgress: (loaded, total) => {
-          setProgressText(
-            locale === 'cs'
-              ? `Načteno ${loaded} z ${total} pozorování…`
-              : `Loaded ${loaded} of ${total} observations…`
-          );
+          setProgressText(t.loadingObservations(loaded, total));
         },
       });
 
@@ -288,7 +284,7 @@ export const SearchForm: React.FC<SearchFormProps> = ({
         onDataLoaded(observations, cleanUsername);
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : (locale === 'cs' ? 'Nastala neočekávaná chyba při načítání dat.' : 'An unexpected error occurred while loading data.');
+      const msg = err instanceof Error ? err.message : t.unexpectedLoadError;
       setErrorText(msg);
     } finally {
       setIsLoading(false);
@@ -313,7 +309,7 @@ export const SearchForm: React.FC<SearchFormProps> = ({
           onClick={handleDemoClick}
           disabled={isLoading}
           className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-lg text-xs font-semibold transition cursor-pointer"
-          title={locale === 'cs' ? 'Načíst ukázková data' : 'Load demo data'}
+          title={t.loadDemoTitle}
         >
           <Sparkles className="w-3.5 h-3.5" />
           Demo
@@ -322,12 +318,16 @@ export const SearchForm: React.FC<SearchFormProps> = ({
 
       <form onSubmit={handleSubmit} className="space-y-5">
         <div>
-          <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
+          <label
+            htmlFor="inat-username-input"
+            className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2"
+          >
             {t.usernameLabel}
           </label>
           <div className="relative">
             <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
             <input
+              id="inat-username-input"
               type="text"
               value={username}
               onChange={(e) => handleUsernameChange(e.target.value)}
@@ -340,9 +340,9 @@ export const SearchForm: React.FC<SearchFormProps> = ({
 
         <div>
           <div className="flex items-center justify-between mb-2">
-            <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-              {locale === 'cs' ? 'Období pozorování' : 'Observation timeframe'}
-            </label>
+            <span className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+              {t.timeframeLabel}
+            </span>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -352,7 +352,7 @@ export const SearchForm: React.FC<SearchFormProps> = ({
                 }}
                 className="text-[11px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition cursor-pointer"
               >
-                {locale === 'cs' ? 'Minulý rok' : 'Last year'}
+                {t.presetLastYear}
               </button>
               <button
                 type="button"
@@ -362,7 +362,7 @@ export const SearchForm: React.FC<SearchFormProps> = ({
                 }}
                 className="text-[11px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition cursor-pointer"
               >
-                {locale === 'cs' ? 'Léto' : 'Summer'}
+                {t.presetSummer}
               </button>
               <button
                 type="button"
@@ -372,7 +372,7 @@ export const SearchForm: React.FC<SearchFormProps> = ({
                 }}
                 className="text-[11px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition cursor-pointer"
               >
-                {locale === 'cs' ? 'Vše' : 'All'}
+                {t.presetAll}
               </button>
             </div>
           </div>
@@ -385,6 +385,7 @@ export const SearchForm: React.FC<SearchFormProps> = ({
               <input
                 type="text"
                 value={rawInputFrom}
+                aria-label={t.dateFromLabel}
                 onChange={(e) => handleInputChange('from', e.target.value)}
                 onFocus={(e) => {
                   setActiveField('from');
@@ -417,7 +418,8 @@ export const SearchForm: React.FC<SearchFormProps> = ({
                     setRawInputFrom('');
                   }}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-rose-400 hover:bg-slate-800 rounded transition cursor-pointer z-10"
-                  title={locale === 'cs' ? 'Vymazat počáteční datum' : 'Clear start date'}
+                  title={t.clearStartDateTitle}
+                  aria-label={t.clearStartDateTitle}
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -430,6 +432,7 @@ export const SearchForm: React.FC<SearchFormProps> = ({
               <input
                 type="text"
                 value={rawInputTo}
+                aria-label={t.dateToLabel}
                 onChange={(e) => handleInputChange('to', e.target.value)}
                 onFocus={(e) => {
                   setActiveField('to');
@@ -462,7 +465,8 @@ export const SearchForm: React.FC<SearchFormProps> = ({
                     setRawInputTo('');
                   }}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-rose-400 hover:bg-slate-800 rounded transition cursor-pointer z-10"
-                  title={locale === 'cs' ? 'Vymazat koncové datum' : 'Clear end date'}
+                  title={t.clearEndDateTitle}
+                  aria-label={t.clearEndDateTitle}
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>

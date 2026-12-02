@@ -7,6 +7,7 @@ export interface TimelineScrubberProps {
   onScrubStateChange?: (isScrubbing: boolean) => void;
   onTogglePlay?: () => void;
   disabled?: boolean;
+  ariaLabel?: string;
 }
 
 export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
@@ -16,6 +17,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   onScrubStateChange,
   onTogglePlay,
   disabled = false,
+  ariaLabel,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const isDraggingRef = useRef(false);
@@ -134,7 +136,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     <div
       ref={containerRef}
       role="slider"
-      aria-label="Časová osa přehrávání"
+      aria-label={ariaLabel || 'Playback timeline'}
       aria-valuemin={0}
       aria-valuemax={duration}
       aria-valuenow={currentTime}

@@ -5,11 +5,13 @@ import {
   generateCameraKeyframes,
   calculateDistanceKm,
   calculateFlightDuration,
+  calculateLocalPanDuration,
+  computePortraitZoomOffset,
   assignSequenceIds,
   SEQUENCE_MAX_SPAN_KM,
   SEQUENCE_MAX_TIME_GAP_HOURS,
   SEQUENCE_RESET_PAUSE_SEC,
-  LOCAL_HOP_CENTER_KM,
+  NON_SEQUENCE_ZOOM,
 } from './cameraDirector';
 import { filterIsolatedObservations } from '../services/spatialFilter';
 
@@ -198,6 +200,10 @@ export function buildTimeline(
     6.5
   );
 
+  const portraitOffset = computePortraitZoomOffset(viewportWidth, viewportHeight);
+  const effectiveBaseSeqZoom = sequenceBaseZoom + portraitOffset;
+  const effectiveNonSeqZoom = NON_SEQUENCE_ZOOM + portraitOffset;
+
   for (let i = 0; i < parsed.length; i++) {
     const { obs } = parsed[i];
     const prev = i > 0 ? parsed[i - 1] : null;
@@ -206,10 +212,19 @@ export function buildTimeline(
     const coords: [number, number] = obs.geojson?.coordinates || [15.47, 49.81];
     const visuals = getTaxonVisuals(obs.taxon?.iconic_taxon_name, obs.taxon);
 
-    // Allocate smooth flight time (>= 6.5 km), continuous intra-city pan (1.5-6.5 km), or sequence reset pause
+    // Allocate smooth flight time (>= 6.5 km), zoom-scaled local pan, or sequence reset pause
     if (prev && prev.obs.geojson?.coordinates) {
       const dist = calculateDistanceKm(prev.obs.geojson.coordinates, coords);
-      const flightDuration = calculateFlightDuration(dist, flightSpeedMultiplier);
+      const prevIsSeq = seqMeta[i - 1].seqLength >= 2;
+      const currIsSeq = seqMeta[i].seqLength >= 2;
+      const seqEndpointCount = (prevIsSeq ? 1 : 0) + (currIsSeq ? 1 : 0);
+
+      const flightDuration = calculateFlightDuration(
+        dist,
+        flightSpeedMultiplier,
+        effectiveBaseSeqZoom,
+        seqEndpointCount
+      );
       if (flightDuration > 0) {
         currentAnimTime += flightDuration;
 
@@ -225,17 +240,15 @@ export function buildTimeline(
           gain: Math.round(whooshGain * 100) / 100,
         });
       } else {
-        let panDuration = 0;
-        if (dist >= LOCAL_HOP_CENTER_KM) {
-          const targetPanSec =
-            dist < 1.5
-              ? 0.36 + (dist - LOCAL_HOP_CENTER_KM) * 0.35
-              : 0.745 + (dist - 1.5) * 0.17;
-          panDuration = Math.max(
-            0,
-            targetPanSec / Math.max(0.4, flightSpeedMultiplier) - actualStep
-          );
-        }
+        const stepEffectiveZoom =
+          seqEndpointCount > 0 ? effectiveBaseSeqZoom : effectiveNonSeqZoom;
+        const targetPanSec = calculateLocalPanDuration(
+          dist,
+          stepEffectiveZoom,
+          flightSpeedMultiplier
+        );
+        const panDuration =
+          targetPanSec > 0 ? Math.max(0, targetPanSec - actualStep) : 0;
         const needsSeqResetPause =
           !seqMeta[i].timeContinuousFromPrev &&
           (seqMeta[i - 1].seqLength >= 2 || seqMeta[i].seqLength >= 2);

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Film, Image as ImageIcon, Sparkles, Download, Loader2, Check, AlertCircle, RotateCcw, Moon, Sun, Layers, Compass } from 'lucide-react';
 import { VideoAspectRatio, ExportProgress, ExportFormat, MapStyleKey } from '../types/export';
 import { Language, translations } from '../i18n/translations';
@@ -34,6 +34,13 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
   const [format, setFormat] = useState<ExportFormat>('mp4');
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>('16:9');
   const [speed, setSpeed] = useState<number>(initialSpeed);
+
+  useEffect(() => {
+    if (isOpen) {
+      setSpeed(initialSpeed);
+    }
+  }, [isOpen, initialSpeed]);
+
   const isExporting = exportProgress !== null && exportProgress.phase !== 'completed' && exportProgress.phase !== 'error';
   const hasError = exportProgress !== null && exportProgress.phase === 'error';
 
@@ -247,6 +254,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
             onChange={handleSelectSpeed}
             disabled={isExporting}
             resetTooltip={t.resetSpeedTooltip}
+            ariaLabel={t.exportSpeedLabel}
           />
         </div>
 
@@ -276,7 +284,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
             <div className="flex-1">
               <div className="font-semibold text-rose-200">{t.exportFailed}</div>
               <div className="mt-0.5 text-rose-300/90 text-[11px]">
-                {exportProgress.errorMessage || (locale === 'cs' ? 'Došlo k chybě při vykreslování souboru.' : 'An unexpected error occurred during rendering.')}
+                {exportProgress.errorMessage || t.exportRenderErrorFallback}
               </div>
             </div>
           </div>

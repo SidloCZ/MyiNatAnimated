@@ -663,4 +663,90 @@ describe('cameraDirector', () => {
       expect(offScreen).toHaveLength(0);
     }
   });
+
+  it('scales local pan and sequence flight durations proportionally at high sequenceBaseZoom (#264-#271 regression)', () => {
+    const baseMs = Date.parse('2026-07-07T09:00:00Z');
+    const coordsAndMins: [number, [number, number], number][] = [
+      [263, [15.2291, 50.5161], 0],
+      [264, [15.2309, 50.5151], 2],
+      [265, [15.21258, 50.52092], 5],  // 1.45 km
+      [266, [15.21045, 50.52234], 7],  // 0.22 km
+      [267, [15.19926, 50.51687], 10], // 1.00 km
+      [268, [15.19929, 50.51688], 11], // 0.00 km
+      [269, [15.19431, 50.53226], 15], // 1.75 km
+      [270, [15.19330, 50.53418], 17], // 0.22 km
+      [271, [15.19441, 50.53249], 19], // 0.20 km
+      // ~20 km sequence flight to another multi-point sequence
+      [272, [14.9900, 50.6500], 60],
+      [273, [14.9905, 50.6502], 62],
+      [274, [14.9910, 50.6504], 64],
+      // Isolated points separated by > 2h and ~20 km steps
+      [275, [14.7100, 50.6500], 240],
+      [276, [14.4300, 50.6500], 420],
+    ];
+
+    const observations: InatObservation[] = coordsAndMins.map(([id, [lng, lat], mins]) => {
+      const obs = makeObs(id, lng, lat, 6);
+      const iso = new Date(baseMs + mins * 60_000).toISOString();
+      obs.time_observed_at = iso;
+      obs.observed_on = '2026-07-07';
+      return obs;
+    });
+
+    const tlHigh = buildTimeline(observations, {
+      pointsPerSecond: 6,
+      flightSpeedMultiplier: 1.0,
+      sequenceBaseZoom: 16.0,
+      viewportWidth: 1102,
+      viewportHeight: 510,
+    });
+
+    const tlLow = buildTimeline(observations, {
+      pointsPerSecond: 6,
+      flightSpeedMultiplier: 1.0,
+      sequenceBaseZoom: 13.0,
+      viewportWidth: 1102,
+      viewportHeight: 510,
+    });
+
+    const dtHigh = (idx: number) => tlHigh.events[idx].t - tlHigh.events[idx - 1].t;
+    const dtLow = (idx: number) => tlLow.events[idx].t - tlLow.events[idx - 1].t;
+
+    // 1. 1.45 km (#264->#265, idx 2), 1.00 km (#266->#267, idx 4), and 1.75 km (#268->#269, idx 6) >= 1.8x slower at zoom 16.0
+    for (const idx of [2, 4, 6]) {
+      expect(dtHigh(idx)).toBeGreaterThanOrEqual(dtLow(idx) * 1.8);
+    }
+
+    // 2. 0.22 km (#265->#266, idx 3) gets extra smooth pan time (> 0.35s) at zoom 16.0, remains snappy (< 0.25s) at 13.0
+    expect(dtHigh(3)).toBeGreaterThan(0.35);
+    expect(dtLow(3)).toBeLessThan(0.25);
+
+    // 3. ~20 km flight between sequences (#271->#272, idx 9) is > 0.6s slower at zoom 16.0 than at 13.0
+    expect(dtHigh(9) - dtLow(9)).toBeGreaterThan(0.6);
+
+    // 4. ~20 km flight between isolated points (#275->#276, idx 13) keeps identical duration at 16.0 and 13.0
+    expect(Math.abs(dtHigh(13) - dtLow(13))).toBeLessThanOrEqual(0.01);
+
+    // 5. Smooth zoom transitions (< 0.20 per 50 ms) and zero off-screen drops
+    let prevZoom: number | null = null;
+    for (let t = 0; t <= tlHigh.duration; t += 0.05) {
+      const cam = interpolateCamera(tlHigh.cameraKeyframes, t);
+      if (prevZoom !== null) {
+        expect(Math.abs(cam.zoom - prevZoom)).toBeLessThan(0.20);
+      }
+      prevZoom = cam.zoom;
+    }
+
+    const analysis = analyzeTimelineWindow({
+      timeline: tlHigh,
+      currentTime: 0,
+      radius: 'all',
+      viewportWidth: 1102,
+      viewportHeight: 510,
+    });
+    const offScreen = analysis.rows.filter(
+      (r) => r.dropScreen.status === 'OFF_SCREEN' || r.dropScreen.status === 'BEHIND_CAMERA'
+    );
+    expect(offScreen).toHaveLength(0);
+  });
 });

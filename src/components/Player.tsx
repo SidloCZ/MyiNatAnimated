@@ -54,25 +54,20 @@ interface PlayerProps {
 
 export type { MapStyleKey };
 
-export const MAP_STYLES: Record<MapStyleKey, { label: string; style: string | maplibregl.StyleSpecification }> = {
+export const MAP_STYLES: Record<MapStyleKey, { style: string | maplibregl.StyleSpecification }> = {
   dark: {
-    label: 'Dark',
     style: 'https://tiles.openfreemap.org/styles/dark',
   },
   liberty: {
-    label: 'Liberty',
     style: 'https://tiles.openfreemap.org/styles/liberty',
   },
   positron: {
-    label: 'Positron',
     style: 'https://tiles.openfreemap.org/styles/positron',
   },
   bright: {
-    label: 'Bright',
     style: 'https://tiles.openfreemap.org/styles/bright',
   },
   osm: {
-    label: 'Liberty',
     style: 'https://tiles.openfreemap.org/styles/liberty',
   },
 };
@@ -108,6 +103,8 @@ export const Player: React.FC<PlayerProps> = ({
   locale = 'en',
 }) => {
   const t = translations[locale];
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
   const currentExportAspectRatioRef = useRef<VideoAspectRatio>('16:9');
   const activeExportTimelineRef = useRef<TimelineData | null>(null);
 
@@ -484,7 +481,7 @@ export const Player: React.FC<PlayerProps> = ({
       if (lastWallTimeRef.current === null) {
         lastWallTimeRef.current = wallNow;
       }
-      const dt = (wallNow - lastWallTimeRef.current) / 1000;
+      const dt = Math.min(0.1, Math.max(0, (wallNow - lastWallTimeRef.current) / 1000));
       lastWallTimeRef.current = wallNow;
 
       const activeTl = timelineRef.current;
@@ -553,6 +550,7 @@ export const Player: React.FC<PlayerProps> = ({
             },
             sprites,
             hideHighlightCard: isUserExploringRef.current || isFlyingBackRef.current,
+            locale: localeRef.current,
             mapStyle: mapStyleKeyRef.current,
           });
 
@@ -688,13 +686,19 @@ export const Player: React.FC<PlayerProps> = ({
     globalSoundEngine.setMuted(nextMuted);
   };
 
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
+
   const handleToggleFullscreen = () => {
     if (!document.fullscreenElement) {
-      mapContainerRef.current?.parentElement?.requestFullscreen();
-      setIsFullscreen(true);
+      mapContainerRef.current?.parentElement?.requestFullscreen?.()?.catch(() => {});
     } else {
-      document.exitFullscreen();
-      setIsFullscreen(false);
+      document.exitFullscreen?.()?.catch(() => {});
     }
   };
 
@@ -792,8 +796,10 @@ export const Player: React.FC<PlayerProps> = ({
     const targetW = targetCanvas.width;
     const targetH = targetCanvas.height;
 
+    const activeStyle = mapStyleKeyRef.current;
+
     // Fill background color matching map style so no black borders appear
-    targetCtx.fillStyle = mapStyleKey === 'dark' ? '#0f172a' : '#f8fafc';
+    targetCtx.fillStyle = activeStyle === 'dark' ? '#0f172a' : '#f8fafc';
     targetCtx.fillRect(0, 0, targetW, targetH);
 
     // Calculate aspect ratio crop (cover) to prevent squishing on 9:16 and 1:1
@@ -849,15 +855,20 @@ export const Player: React.FC<PlayerProps> = ({
       sprites,
       isExport: true,
       aspectRatio: currentExportAspectRatioRef.current,
-      locale,
-      mapStyle: mapStyleKey,
+      locale: localeRef.current,
+      mapStyle: activeStyle,
     });
   };
 
+  useEffect(() => {
+    return () => {
+      if (downloadUrl) {
+        URL.revokeObjectURL(downloadUrl);
+      }
+    };
+  }, [downloadUrl]);
+
   const handleResetExport = () => {
-    if (downloadUrl) {
-      URL.revokeObjectURL(downloadUrl);
-    }
     setDownloadUrl(null);
     setExportProgress(null);
   };
@@ -865,9 +876,6 @@ export const Player: React.FC<PlayerProps> = ({
   const handleStartExport = async (format: ExportFormat, aspectRatio: VideoAspectRatio, speed = 1.0) => {
     setIsPlaying(false);
     currentExportAspectRatioRef.current = aspectRatio;
-    if (downloadUrl) {
-      URL.revokeObjectURL(downloadUrl);
-    }
     setDownloadUrl(null);
 
     logToTerminal('info', `Export started: ${format.toUpperCase()} (${aspectRatio}, ${speed}x)`);
@@ -986,7 +994,7 @@ export const Player: React.FC<PlayerProps> = ({
         totalFrames: 0,
         percentage: 0,
         phase: 'error',
-        errorMessage: err instanceof Error ? err.message : (locale === 'cs' ? 'Neznámá chyba při exportu' : 'Unknown export error'),
+        errorMessage: err instanceof Error ? err.message : t.unknownExportError,
       });
     }
   };
@@ -1401,6 +1409,7 @@ export const Player: React.FC<PlayerProps> = ({
               onScrubStateChange={handleScrubStateChange}
               onTogglePlay={handleTogglePlay}
               disabled={isFlyingBack}
+              ariaLabel={t.timelineScrubberLabel}
             />
           </div>
           <span className="text-xs tabular-nums text-slate-400 w-10">
@@ -1444,6 +1453,7 @@ export const Player: React.FC<PlayerProps> = ({
               onChange={setPlaybackSpeed}
               compact
               resetTooltip={t.resetSpeedTooltip}
+              ariaLabel={t.exportSpeedLabel}
             />
 
             {/* Pacing & card duration popover */}

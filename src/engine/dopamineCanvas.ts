@@ -2,6 +2,7 @@ import { TimelineData, ObsEvent } from '../types/timeline';
 import { PreloadedSprites } from './spriteAtlas';
 import { getPlaybackStatsAtTime } from './timelineBuilder';
 import { Language, formatLocalizedDate, translations } from '../i18n/translations';
+import { isItalicTaxonRank } from '../utils/taxonomy';
 import {
   CameraViewParams,
   clipSegmentToCameraFrustum,
@@ -35,14 +36,15 @@ export function renderDopamineFrame(options: DopamineRenderOptions) {
   const pastEvents: ObsEvent[] = [];
   let activeHighlight: ObsEvent | null = null;
   let activeHighlightProgress = 0;
+  const cardDuration = Math.max(0.1, timeline.cardDurationSeconds ?? 2.0);
 
   for (const ev of timeline.events) {
     if (ev.t <= t) {
       pastEvents.push(ev);
 
-      if (ev.isHighlight && t >= ev.t && t <= ev.t + 2.0) {
+      if (ev.isHighlight && t >= ev.t && t <= ev.t + cardDuration) {
         activeHighlight = ev;
-        activeHighlightProgress = (t - ev.t) / 2.0;
+        activeHighlightProgress = (t - ev.t) / cardDuration;
       }
     }
   }
@@ -52,7 +54,7 @@ export function renderDopamineFrame(options: DopamineRenderOptions) {
     const trailWindow = Math.min(pastEvents.length, 30);
     const startIdx = pastEvents.length - trailWindow;
 
-    const isDarkLine = mapStyle === 'liberty' || mapStyle === 'positron' || mapStyle === 'bright';
+    const isDarkLine = mapStyle === 'liberty' || mapStyle === 'positron' || mapStyle === 'bright' || mapStyle === 'osm';
     const lineRgb = isDarkLine ? '15, 23, 42' : '255, 255, 255';
     const lineAlpha = isDarkLine ? 0.65 : 0.45;
 
@@ -378,10 +380,11 @@ function drawHighlightCard(
   const commonName = event.observation.taxon?.preferred_common_name || event.observation.taxon?.name || translations[locale].fallbackObservation;
   ctx.fillText(truncateText(ctx, commonName, textMaxW), textX, cardY + 28 * uiScale);
 
-  // Scientific name in ITALICS (taxonomic rule!)
+  // Scientific name in italics for genus, species, and infraspecific ranks only
   if (event.observation.taxon?.name) {
     ctx.fillStyle = '#94a3b8';
-    ctx.font = `italic ${Math.round(13 * uiScale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    const fontStyle = isItalicTaxonRank(event.observation.taxon?.rank) ? 'italic ' : '';
+    ctx.font = `${fontStyle}${Math.round(13 * uiScale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
     ctx.fillText(truncateText(ctx, event.observation.taxon.name, textMaxW), textX, cardY + 48 * uiScale);
   }
 

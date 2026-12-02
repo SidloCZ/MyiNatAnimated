@@ -11,7 +11,8 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { TimelineData } from '../types/timeline';
-import { Language } from '../i18n/translations';
+import { Language, translations } from '../i18n/translations';
+import { isItalicTaxonRank } from '../utils/taxonomy';
 import {
   ActualMapSnapshot,
   DebugWindowRadius,
@@ -34,26 +35,6 @@ export interface DebugReportModalProps {
   actualMap: ActualMapSnapshot | null;
   locale?: Language;
 }
-
-const ITALIC_RANKS = new Set(['species', 'genus', 'subspecies', 'variety', 'form']);
-
-const PROBLEM_TAGS_CS = [
-  'Mimo obraz',
-  'Pomalý přelet',
-  'Rychlý přelet',
-  'Dlaždice',
-  'Špatný zoom',
-  'Cukání',
-];
-
-const PROBLEM_TAGS_EN = [
-  'Off-screen',
-  'Slow flight',
-  'Fast flight',
-  'Missing tiles',
-  'Bad zoom',
-  'Jitter',
-];
 
 export const DebugReportModal: React.FC<DebugReportModalProps> = ({
   isOpen,
@@ -161,8 +142,8 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
 
   if (!isOpen) return null;
 
-  const isCs = locale === 'cs';
-  const availableTags = isCs ? PROBLEM_TAGS_CS : PROBLEM_TAGS_EN;
+  const t = translations[locale];
+  const availableTags = t.debugProblemTags;
   const offScreenRows = analysis.rows.filter(
     (r) => r.dropScreen.status === 'OFF_SCREEN' || r.dropScreen.status === 'BEHIND_CAMERA'
   );
@@ -251,8 +232,10 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
     { value: 5, label: '±5' },
     { value: 10, label: '±10' },
     { value: 25, label: '±25' },
-    { value: 'all', label: isCs ? 'Vše' : 'All' },
+    { value: 'all', label: t.debugRadiusAll },
   ];
+
+  const pivotDisplay = analysis.pivotIndex >= 0 ? String(analysis.pivotIndex + 1) : '–';
 
   return (
     <div
@@ -271,12 +254,10 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
             </div>
             <div>
               <h3 className="text-sm sm:text-base font-bold text-white leading-tight">
-                {isCs ? 'Diagnostický debug export' : 'Diagnostic debug export'}
+                {t.debugTitle}
               </h3>
               <p className="text-[11px] text-slate-400 tabular-nums">
-                {isCs
-                  ? `Pozastaveno v\u00A0${currentTime.toFixed(2)}\u00A0s · Bod #${analysis.pivotIndex >= 0 ? analysis.pivotIndex + 1 : '–'}\u00A0z\u00A0${timeline.events.length}`
-                  : `Paused at ${currentTime.toFixed(2)}s · Event #${analysis.pivotIndex >= 0 ? analysis.pivotIndex + 1 : '-'} of ${timeline.events.length}`}
+                {t.debugSubtitle(currentTime.toFixed(2), pivotDisplay, timeline.events.length)}
               </p>
             </div>
           </div>
@@ -285,7 +266,7 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
-            title={isCs ? 'Zavřít (Esc)' : 'Close (Esc)'}
+            title={t.debugCloseTitle}
           >
             <X className="w-5 h-5" />
           </button>
@@ -297,10 +278,10 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                {isCs ? 'Typ problému' : 'Issue type'}
+                {t.debugIssueType}
               </span>
               <span className="text-[11px] text-slate-500">
-                {isCs ? 'Zkratka: Shift+D' : 'Shortcut: Shift+D'}
+                {t.debugShortcut}
               </span>
             </div>
 
@@ -328,11 +309,7 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
               value={userNote}
               onChange={(e) => setUserNote(e.target.value)}
               rows={2}
-              placeholder={
-                isCs
-                  ? 'Popište, co se stalo mezi označenými body (např. při přeletu z bodu #42 na #43 se body pokládají dříve, než kamera doletí)…'
-                  : 'Describe what happened between the selected points (e.g. during flight from #42 to #43 points drop before the camera arrives)…'
-              }
+              placeholder={t.debugNotePlaceholder}
               className="w-full px-3 py-2 bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl text-xs text-slate-100 placeholder-slate-500 outline-none transition resize-y"
             />
           </div>
@@ -342,7 +319,7 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                  {isCs ? 'Okno pozorování' : 'Observation window'}
+                  {t.debugObsWindow}
                 </span>
                 <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px]">
                   {radiusOptions.map((opt) => (
@@ -370,9 +347,7 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
                     className="flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-[11px] font-medium transition cursor-pointer"
                   >
                     <AlertTriangle className="w-3 h-3" />
-                    {isCs
-                      ? `Označit mimo obraz (${offScreenRows.length})`
-                      : `Flag off-screen (${offScreenRows.length})`}
+                    {t.debugFlagOffScreen(offScreenRows.length)}
                   </button>
                 )}
                 {flaggedIndices.size > 0 && (
@@ -381,7 +356,7 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
                     onClick={() => setFlaggedIndices(new Set())}
                     className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-medium transition cursor-pointer"
                   >
-                    {isCs ? `Zrušit výběr (${flaggedIndices.size})` : `Clear (${flaggedIndices.size})`}
+                    {t.debugClearFlagged(flaggedIndices.size)}
                   </button>
                 )}
               </div>
@@ -392,23 +367,22 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
               {analysis.rows.map((row) => {
                 const isPivot = row.index === analysis.pivotIndex;
                 const isFlagged = flaggedIndices.has(row.index);
-                const isItalic =
-                  !row.taxonRank || ITALIC_RANKS.has(row.taxonRank.toLowerCase());
+                const isItalic = isItalicTaxonRank(row.taxonRank);
 
                 const statusBadge =
                   row.dropScreen.status === 'VISIBLE'
                     ? {
                         cls: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25',
-                        label: isCs ? 'V obraze' : 'Visible',
+                        label: t.debugStatusVisible,
                       }
                     : row.dropScreen.status === 'EDGE'
                     ? {
                         cls: 'bg-amber-500/10 text-amber-300 border-amber-500/30',
-                        label: isCs ? 'U kraje' : 'Edge',
+                        label: t.debugStatusEdge,
                       }
                     : {
                         cls: 'bg-rose-500/15 text-rose-300 border-rose-500/35',
-                        label: isCs ? 'Mimo obraz' : 'Off-screen',
+                        label: t.debugStatusOffScreen,
                       };
 
                 return (
@@ -458,7 +432,7 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
                     <div className="w-20 shrink-0 tabular-nums text-[11px] text-slate-400 hidden sm:block">
                       {row.distKmFromPrev >= 0.1
                         ? `${row.distKmFromPrev.toFixed(1)}\u00A0km`
-                        : '<0,1\u00A0km'}
+                        : t.debugSmallDistance}
                     </div>
 
                     {/* Taxon */}
@@ -482,7 +456,7 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
                         onSeekToTime(row.t);
                         onClose();
                       }}
-                      title={isCs ? `Skočit na ${row.t.toFixed(2)}\u00A0s` : `Seek to ${row.t.toFixed(2)}s`}
+                      title={t.debugSeekTo(row.t.toFixed(2))}
                       className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-emerald-400 transition shrink-0 cursor-pointer"
                     >
                       <Crosshair className="w-3.5 h-3.5" />
@@ -500,7 +474,7 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
               onClick={() => setShowPreview((v) => !v)}
               className="w-full flex items-center justify-between px-3 py-2 text-xs font-medium text-slate-400 hover:text-slate-200 transition cursor-pointer"
             >
-              <span>{isCs ? 'Náhled vygenerovaného Markdown reportu' : 'Generated Markdown report preview'}</span>
+              <span>{t.debugPreviewToggle}</span>
               <ChevronDown
                 className={`w-4 h-4 transition-transform ${showPreview ? 'rotate-180' : ''}`}
               />
@@ -516,9 +490,7 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
         {/* Footer actions */}
         <div className="shrink-0 flex flex-wrap items-center justify-between gap-2.5 px-5 py-3.5 border-t border-slate-800 bg-slate-900/95">
           <span className="text-[11px] text-slate-400">
-            {isCs
-              ? `Vybráno ${flaggedIndices.size}\u00A0bodů · ${analysis.rows.length}\u00A0řádků v\u00A0reportu`
-              : `${flaggedIndices.size} flagged · ${analysis.rows.length} rows in report`}
+            {t.debugFooterSummary(flaggedIndices.size, analysis.rows.length)}
           </span>
 
           <div className="flex items-center gap-2">
@@ -528,7 +500,7 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              {isCs ? 'Stáhnout .md' : 'Download .md'}
+              {t.debugDownloadMd}
             </button>
             <button
               type="button"
@@ -536,13 +508,7 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
               className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold shadow-md transition cursor-pointer"
             >
               {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              {copied
-                ? isCs
-                  ? 'Zkopírováno'
-                  : 'Copied'
-                : isCs
-                ? 'Zkopírovat report'
-                : 'Copy report'}
+              {copied ? t.debugCopied : t.debugCopyReport}
             </button>
           </div>
         </div>

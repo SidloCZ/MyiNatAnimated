@@ -23,6 +23,7 @@ export interface SpeedSliderProps {
   disabled?: boolean;
   compact?: boolean;
   resetTooltip?: string;
+  ariaLabel?: string;
 }
 
 export const SpeedSlider: React.FC<SpeedSliderProps> = ({
@@ -31,6 +32,7 @@ export const SpeedSlider: React.FC<SpeedSliderProps> = ({
   disabled = false,
   compact = false,
   resetTooltip,
+  ariaLabel,
 }) => {
   const currentIndex = getNearestSpeedIndex(value);
 
@@ -50,7 +52,7 @@ export const SpeedSlider: React.FC<SpeedSliderProps> = ({
           value={currentIndex}
           disabled={disabled}
           onChange={(e) => onChange(SPEED_PRESETS[Number(e.target.value)])}
-          aria-label="Playback speed"
+          aria-label={ariaLabel || 'Playback speed'}
           className="w-16 sm:w-24 h-5 bg-transparent appearance-none cursor-pointer focus:outline-none [&::-webkit-slider-runnable-track]:h-1.5 [&::-webkit-slider-runnable-track]:bg-slate-800 [&::-webkit-slider-runnable-track]:rounded-full [&::-moz-range-track]:h-1.5 [&::-moz-range-track]:bg-slate-800 [&::-moz-range-track]:rounded-full [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-emerald-400 hover:[&::-webkit-slider-thumb]:bg-emerald-300 [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-slate-950 [&::-webkit-slider-thumb]:-mt-1 [&::-webkit-slider-thumb]:cursor-pointer [&::-moz-range-thumb]:w-3.5 [&::-moz-range-thumb]:h-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-emerald-400 hover:[&::-moz-range-thumb]:bg-emerald-300 [&::-moz-range-thumb]:border [&::-moz-range-thumb]:border-slate-950 [&::-moz-range-thumb]:cursor-pointer"
         />
         <button
@@ -77,7 +79,7 @@ export const SpeedSlider: React.FC<SpeedSliderProps> = ({
           value={currentIndex}
           disabled={disabled}
           onChange={(e) => onChange(SPEED_PRESETS[Number(e.target.value)])}
-          aria-label="Playback speed"
+          aria-label={ariaLabel || 'Playback speed'}
           className="w-full h-6 bg-transparent appearance-none cursor-pointer focus:outline-none focus:ring-1 focus:ring-emerald-500/50 rounded-lg [&::-webkit-slider-runnable-track]:h-2 [&::-webkit-slider-runnable-track]:bg-slate-950 [&::-webkit-slider-runnable-track]:border [&::-webkit-slider-runnable-track]:border-slate-800 [&::-webkit-slider-runnable-track]:rounded-full [&::-moz-range-track]:h-2 [&::-moz-range-track]:bg-slate-950 [&::-moz-range-track]:border [&::-moz-range-track]:border-slate-800 [&::-moz-range-track]:rounded-full [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-emerald-400 hover:[&::-webkit-slider-thumb]:bg-emerald-300 [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-slate-950 [&::-webkit-slider-thumb]:-mt-1 [&::-webkit-slider-thumb]:cursor-pointer [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-emerald-400 hover:[&::-moz-range-thumb]:bg-emerald-300 [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-slate-950 [&::-moz-range-thumb]:cursor-pointer"
         />
       </div>

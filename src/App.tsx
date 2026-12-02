@@ -262,11 +262,11 @@ export function App() {
             type="button"
             onClick={() => setStep('search')}
             className="flex items-center gap-2.5 hover:opacity-85 transition cursor-pointer text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-lg p-1 -m-1"
-            title={language === 'cs' ? 'Návrat na úvodní obrazovku' : 'Return to home screen'}
+            title={t.returnHomeTitle}
           >
             <AppLogo className="w-6 h-6 sm:w-7 sm:h-7 shrink-0" />
             <span className="font-bold text-white tracking-tight text-sm sm:text-base">
-              MyiNatAnimated
+              {t.appTitle}
             </span>
           </button>
 
@@ -276,7 +276,11 @@ export function App() {
             </div>
 
             {/* Language Switcher CZ / EN */}
-            <div className="flex items-center gap-1 bg-slate-800/90 p-0.5 rounded-lg border border-slate-700/70 text-xs">
+            <div
+              role="group"
+              aria-label={t.changeLanguage}
+              className="flex items-center gap-1 bg-slate-800/90 p-0.5 rounded-lg border border-slate-700/70 text-xs"
+            >
               <button
                 type="button"
                 onClick={() => handleLanguageChange('cs')}
@@ -392,7 +396,7 @@ export function App() {
               <span>{t.footerText}</span>
               <span className="hidden sm:inline text-slate-600">·</span>
               <span>
-                Created by{' '}
+                {t.createdBy}{' '}
                 <a
                   href="https://github.com/SidloCZ"
                   target="_blank"
@@ -411,7 +415,7 @@ export function App() {
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center gap-1.5 text-slate-400 hover:text-emerald-400 hover:underline transition cursor-pointer font-medium"
-                title={language === 'cs' ? 'Nahlásit chybu nebo navrhnout novou funkci na GitHubu' : 'Report a bug or request a feature on GitHub'}
+                title={t.reportFeedbackTitle}
               >
                 <Bug className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                 <span>{t.foundBugOrFeature}</span>

@@ -233,7 +233,42 @@ export function detectWalkCluster(
   };
 }
 
-export function calculateFlightDuration(distKm: number, speedMultiplier = 1.0): number {
+export function getEffectiveLocalHopKm(effectiveZoom: number): number {
+  const extraZoom = Math.max(0, effectiveZoom - 14.1);
+  if (extraZoom <= 0) return LOCAL_HOP_CENTER_KM;
+  return Math.round(LOCAL_HOP_CENTER_KM * Math.pow(2, -0.55 * extraZoom) * 1000) / 1000;
+}
+
+export function calculateLocalPanDuration(
+  distKm: number,
+  effectiveZoom = 14.1,
+  speedMultiplier = 1.0
+): number {
+  const hopKm = getEffectiveLocalHopKm(effectiveZoom);
+  if (distKm < hopKm || distKm >= 6.5) return 0;
+
+  let baseSec: number;
+  if (distKm < LOCAL_HOP_CENTER_KM) {
+    const frac = (distKm - hopKm) / Math.max(0.01, LOCAL_HOP_CENTER_KM - hopKm);
+    baseSec = 0.22 + frac * (0.36 - 0.22);
+  } else if (distKm < 1.5) {
+    baseSec = 0.36 + (distKm - LOCAL_HOP_CENTER_KM) * 0.35;
+  } else {
+    baseSec = 0.745 + (distKm - 1.5) * 0.17;
+  }
+
+  const extraZoom = Math.max(0, effectiveZoom - 14.1);
+  const zoomScale = extraZoom > 0 ? Math.pow(2, 0.60 * extraZoom) : 1.0;
+  const safeMult = Math.max(0.4, speedMultiplier);
+  return Math.round(((baseSec * zoomScale) / safeMult) * 100) / 100;
+}
+
+export function calculateFlightDuration(
+  distKm: number,
+  speedMultiplier = 1.0,
+  sequenceEndpointZoom = 14.1,
+  sequenceEndpointCount = 0
+): number {
   if (distKm < 6.5) return 0;
 
   let baseSec: number;
@@ -252,6 +287,13 @@ export function calculateFlightDuration(distKm: number, speedMultiplier = 1.0): 
   } else {
     // 1000+ km: Intercontinental flight (8.2s to 9.4s)
     baseSec = 8.2 + 1.2 * Math.min(1.0, Math.log10(distKm / 1000));
+  }
+
+  if (sequenceEndpointCount > 0) {
+    const extraZoom = Math.max(0, sequenceEndpointZoom - 14.1);
+    const zoomFlightExtraSec =
+      sequenceEndpointCount >= 2 ? extraZoom * 0.65 : extraZoom * 0.40;
+    baseSec += zoomFlightExtraSec;
   }
 
   const safeMult = Math.max(0.25, speedMultiplier);
@@ -417,7 +459,8 @@ function computeLocalSpanComfortZoom(
 function computeGlidingTargetAndCoords(
   recentPoints: { coord: [number, number]; t: number }[],
   ev: ObsEvent,
-  nextSameSeqEv: ObsEvent | null
+  nextSameSeqEv: ObsEvent | null,
+  localHopKm = LOCAL_HOP_CENTER_KM
 ): { desiredCenter: [number, number]; localCoords: [number, number][] } {
   let weightSum = 0;
   let sumLng = 0;
@@ -432,7 +475,7 @@ function computeGlidingTargetAndCoords(
     weightSum += weight;
   }
 
-  if (nextSameSeqEv && calculateDistanceKm(ev.coordinates, nextSameSeqEv.coordinates) < LOCAL_HOP_CENTER_KM) {
+  if (nextSameSeqEv && calculateDistanceKm(ev.coordinates, nextSameSeqEv.coordinates) < localHopKm) {
     const lookAheadWeight = 0.20;
     sumLng += nextSameSeqEv.coordinates[0] * lookAheadWeight;
     sumLat += nextSameSeqEv.coordinates[1] * lookAheadWeight;
@@ -558,6 +601,7 @@ export function generateCameraKeyframes(
   const nonSeqZoom = Math.max(minZoom, NON_SEQUENCE_ZOOM + portraitOffset);
   const baseSeqZoom = Math.max(minZoom, sequenceBaseZoom + portraitOffset);
   const ceilingSeqZoom = Math.max(baseSeqZoom, Math.min(17.5, maxZoom + portraitOffset));
+  const seqHopKm = getEffectiveLocalHopKm(baseSeqZoom);
 
   const keyframes: CameraKeyframe[] = [];
 
@@ -708,6 +752,7 @@ export function generateCameraKeyframes(
       // Intra-locality handling: sequence reset on time break / area limit, or continuous gliding within active sequence
       const meta = seqMeta[i];
       const isSequence = meta.seqLength >= 2;
+      const localHopKm = isSequence ? seqHopKm : LOCAL_HOP_CENTER_KM;
       const isSeqResetByTime = i > 0 && !meta.timeContinuousFromPrev;
       const isSeqResetByArea = i > 0 && meta.timeContinuousFromPrev && meta.seqIndex === 0;
       const timeDelta = prevEv ? Math.max(0.01, ev.t - prevEv.t) : 0.5;
@@ -761,7 +806,7 @@ export function generateCameraKeyframes(
           0.40
         );
         shouldForceEmit = true;
-      } else if (isSeqResetByArea && distToPrev >= LOCAL_HOP_CENTER_KM) {
+      } else if (isSeqResetByArea && distToPrev >= localHopKm) {
         if (prevEv && prevEv.t > lastKeyframeTime + 0.02) {
           keyframes.push({
             t: prevEv.t,
@@ -808,8 +853,8 @@ export function generateCameraKeyframes(
           0.40
         );
         shouldForceEmit = true;
-      } else if (!isSeqResetByArea && distToPrev >= LOCAL_HOP_CENTER_KM) {
-        // Local hop (>= 0.40 km) within same sequence: emit departure keyframe, clear stale centroid, center over new drop
+      } else if (!isSeqResetByArea && distToPrev >= localHopKm) {
+        // Local hop (>= localHopKm) within same sequence: emit departure keyframe, clear stale centroid, center over new drop
         if (prevEv && prevEv.t > lastKeyframeTime + 0.02) {
           keyframes.push({
             t: prevEv.t,
@@ -825,7 +870,7 @@ export function generateCameraKeyframes(
         recentPoints.push({ coord: ev.coordinates, t: ev.t });
 
         const desiredCenter: [number, number] =
-          nextSameSeqEv && calculateDistanceKm(ev.coordinates, nextSameSeqEv.coordinates) < LOCAL_HOP_CENTER_KM
+          nextSameSeqEv && calculateDistanceKm(ev.coordinates, nextSameSeqEv.coordinates) < localHopKm
             ? [
                 ev.coordinates[0] * 0.85 + nextSameSeqEv.coordinates[0] * 0.15,
                 ev.coordinates[1] * 0.85 + nextSameSeqEv.coordinates[1] * 0.15,
@@ -890,7 +935,8 @@ export function generateCameraKeyframes(
         const { desiredCenter, localCoords } = computeGlidingTargetAndCoords(
           recentPoints,
           ev,
-          nextSameSeqEv
+          nextSameSeqEv,
+          localHopKm
         );
 
         const seqCeiling = !isSequence
@@ -957,7 +1003,7 @@ export function generateCameraKeyframes(
       const shouldEmit =
         shouldForceEmit ||
         ev.t - lastKeyframeTime >= 0.28 ||
-        distToPrev >= LOCAL_HOP_CENTER_KM ||
+        distToPrev >= localHopKm ||
         ev.isHighlight ||
         i === events.length - 1;
 

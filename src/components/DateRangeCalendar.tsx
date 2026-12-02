@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { ChevronLeft, ChevronRight, ChevronDown, X, Check } from 'lucide-react';
-import { Language } from '../i18n/translations';
+import { Language, translations } from '../i18n/translations';
 
 interface DateRangeCalendarProps {
   dateFrom: string; // 'YYYY-MM-DD'
@@ -12,29 +12,6 @@ interface DateRangeCalendarProps {
   onClose: () => void;
   locale?: Language;
 }
-
-const CS_MONTHS = [
-  'Leden', 'Únor', 'Březen', 'Duben', 'Květen', 'Červen',
-  'Červenec', 'Srpen', 'Září', 'Říjen', 'Listopad', 'Prosinec',
-];
-
-const EN_MONTHS = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-];
-
-const CS_MONTHS_SHORT = [
-  'Led', 'Úno', 'Bře', 'Dub', 'Kvě', 'Čvn',
-  'Čvc', 'Srp', 'Zář', 'Říj', 'Lis', 'Pro',
-];
-
-const EN_MONTHS_SHORT = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-];
-
-const CS_WEEKDAYS = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
-const EN_WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 function parseIso(isoStr: string): { year: number; month: number; day: number } | null {
   if (!isoStr || !/^\d{4}-\d{2}-\d{2}$/.test(isoStr)) return null;
@@ -126,9 +103,10 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
     return () => window.removeEventListener('mouseup', handleGlobalMouseUp);
   }, [isDragging, dragAnchor, dragHover, activeField, onSelectDate, onSelectRange]);
 
-  const monthNames = locale === 'cs' ? CS_MONTHS : EN_MONTHS;
-  const shortMonthNames = locale === 'cs' ? CS_MONTHS_SHORT : EN_MONTHS_SHORT;
-  const weekdays = locale === 'cs' ? CS_WEEKDAYS : EN_WEEKDAYS;
+  const t = translations[locale];
+  const monthNames = t.calendarMonths;
+  const shortMonthNames = t.calendarMonthsShort;
+  const weekdays = t.calendarWeekdays;
 
   // Header navigation
   const handlePrev = () => {
@@ -262,7 +240,7 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
                 ? 'bg-emerald-500 text-slate-950 shadow-sm'
                 : 'bg-slate-800 hover:bg-slate-700 text-white'
             }`}
-            title={locale === 'cs' ? 'Vybrat rok' : 'Select year'}
+            title={t.calendarSelectYear}
           >
             <span>{viewMode === 'years' ? `${yearDecadeBase}–${yearDecadeBase + 11}` : viewYear}</span>
             <ChevronDown className={`w-3 h-3 transition-transform ${viewMode === 'years' ? 'rotate-180' : ''}`} />
@@ -277,7 +255,7 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
                 ? 'bg-emerald-500 text-slate-950 shadow-sm'
                 : 'bg-slate-800 hover:bg-slate-700 text-white'
             }`}
-            title={locale === 'cs' ? 'Vybrat měsíc' : 'Select month'}
+            title={t.calendarSelectMonth}
           >
             <span>{monthNames[viewMonth]}</span>
             <ChevronDown className={`w-3 h-3 transition-transform ${viewMode === 'months' ? 'rotate-180' : ''}`} />
@@ -289,7 +267,7 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
             type="button"
             onClick={handlePrev}
             className="w-6 h-6 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center transition cursor-pointer"
-            title={locale === 'cs' ? 'Předchozí' : 'Previous'}
+            title={t.calendarPrev}
           >
             <ChevronLeft className="w-3.5 h-3.5" />
           </button>
@@ -297,7 +275,7 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
             type="button"
             onClick={handleNext}
             className="w-6 h-6 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center transition cursor-pointer"
-            title={locale === 'cs' ? 'Následující' : 'Next'}
+            title={t.calendarNext}
           >
             <ChevronRight className="w-3.5 h-3.5" />
           </button>
@@ -308,7 +286,7 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
       {viewMode === 'years' && (
         <div className="py-1">
           <div className="text-[11px] font-medium text-slate-400 mb-2 px-1">
-            {locale === 'cs' ? 'Krok 1: Vyberte rok' : 'Step 1: Select a year'}
+            {t.calendarStep1Year}
           </div>
           <div className="grid grid-cols-4 gap-1.5">
             {Array.from({ length: 12 }, (_, i) => yearDecadeBase + i).map((y) => {
@@ -340,7 +318,7 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
       {viewMode === 'months' && (
         <div className="py-1">
           <div className="text-[11px] font-medium text-slate-400 mb-2 px-1">
-            {locale === 'cs' ? `Krok 2: Vyberte měsíc v roce ${viewYear}` : `Step 2: Select a month in ${viewYear}`}
+            {t.calendarStep2Month(viewYear)}
           </div>
           <div className="grid grid-cols-3 gap-1.5">
             {monthNames.map((mName, mIdx) => {
@@ -437,7 +415,7 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
           onClick={setToday}
           className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-[11px] font-medium transition cursor-pointer"
         >
-          {locale === 'cs' ? 'Dnes' : 'Today'}
+          {t.calendarToday}
         </button>
 
         <div className="flex items-center gap-1.5">
@@ -446,10 +424,10 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
               type="button"
               onClick={onClear}
               className="px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 text-[11px] font-medium transition cursor-pointer flex items-center gap-1"
-              title={locale === 'cs' ? 'Vymazat vybraná data' : 'Clear dates'}
+              title={t.calendarClearTitle}
             >
               <X className="w-3 h-3" />
-              <span>{locale === 'cs' ? 'Smazat' : 'Clear'}</span>
+              <span>{t.calendarClear}</span>
             </button>
           )}
 
@@ -459,7 +437,7 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
             className="px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold transition cursor-pointer flex items-center gap-1"
           >
             <Check className="w-3 h-3" />
-            <span>{locale === 'cs' ? 'Hotovo' : 'Done'}</span>
+            <span>{t.calendarDone}</span>
           </button>
         </div>
       </div>
