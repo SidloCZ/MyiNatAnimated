@@ -198,6 +198,7 @@ export function App() {
       highlightPauseSeconds: autoPacing.cardDurationSeconds,
       sequenceBaseZoom: autoPacing.sequenceBaseZoom,
       sequenceZoomRate: autoPacing.sequenceZoomRate,
+      sequenceMaxSpanKm: autoPacing.sequenceMaxSpanKm,
       viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1280,
       viewportHeight: typeof window !== 'undefined' ? window.innerHeight : 720,
     });

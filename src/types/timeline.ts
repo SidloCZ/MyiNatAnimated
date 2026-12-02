@@ -46,8 +46,9 @@ export interface TimelinePacingSettings {
   pointsPerSecond: number; // Point placement rate within clusters (1.0 .. 20.0)
   flightSpeedMultiplier: number; // Camera flight speed multiplier (0.4 .. 2.5)
   cardDurationSeconds: number; // Highlight card display duration in seconds (0.5 .. 6.0)
-  sequenceBaseZoom: number; // Base zoom level on local sequences (12.0 .. 16.5)
+  sequenceBaseZoom: number; // Base zoom level on local sequences (5.0 .. 23.0)
   sequenceZoomRate: number; // Gradual zoom-in rate while staying over a sequence (0.0 .. 0.6 zoom/s)
+  sequenceMaxSpanKm: number; // Maximum spatial span (km) for a single sequence (1.0 .. 6.0, default 2.5)
 }
 
 export interface TimelineData {

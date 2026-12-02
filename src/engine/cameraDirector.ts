@@ -2,7 +2,7 @@ import { InatObservation } from '../types/inat';
 import { CameraKeyframe, ObsEvent } from '../types/timeline';
 
 export const SEQUENCE_MAX_TIME_GAP_HOURS = 2.0;
-export const SEQUENCE_MAX_SPAN_KM = 4.0;
+export const SEQUENCE_MAX_SPAN_KM = 2.5;
 export const SEQUENCE_RESET_PAUSE_SEC = 0.5;
 export const LOCAL_HOP_CENTER_KM = 0.4;
 export const NON_SEQUENCE_ZOOM = 13.4;
@@ -14,6 +14,7 @@ export interface CameraDirectorConfig {
   maxZoom?: number;
   sequenceBaseZoom?: number; // Base zoom level on local sequences (default 14.1)
   zoomInRate?: number; // Gradual zoom-in rate in levels/s when staying over a sequence (default 0.12)
+  sequenceMaxSpanKm?: number; // Maximum spatial span (km) for a single sequence (default 2.5)
   arcFlyDistanceKm?: number; // Threshold distance for arc flights (default 6.5 km)
   viewportWidth?: number; // Map viewport width in CSS px (default 1280)
   viewportHeight?: number; // Map viewport height in CSS px (default 720)
@@ -234,7 +235,7 @@ export function detectWalkCluster(
 }
 
 export function getEffectiveLocalHopKm(effectiveZoom: number): number {
-  const extraZoom = Math.max(0, effectiveZoom - 14.1);
+  const extraZoom = Math.min(3.5, Math.max(0, effectiveZoom - 14.1));
   if (extraZoom <= 0) return LOCAL_HOP_CENTER_KM;
   return Math.round(LOCAL_HOP_CENTER_KM * Math.pow(2, -0.55 * extraZoom) * 1000) / 1000;
 }
@@ -257,7 +258,7 @@ export function calculateLocalPanDuration(
     baseSec = 0.745 + (distKm - 1.5) * 0.17;
   }
 
-  const extraZoom = Math.max(0, effectiveZoom - 14.1);
+  const extraZoom = Math.min(3.5, Math.max(0, effectiveZoom - 14.1));
   const zoomScale = extraZoom > 0 ? Math.pow(2, 0.60 * extraZoom) : 1.0;
   const safeMult = Math.max(0.4, speedMultiplier);
   return Math.round(((baseSec * zoomScale) / safeMult) * 100) / 100;
@@ -290,7 +291,7 @@ export function calculateFlightDuration(
   }
 
   if (sequenceEndpointCount > 0) {
-    const extraZoom = Math.max(0, sequenceEndpointZoom - 14.1);
+    const extraZoom = Math.min(4.0, Math.max(0, sequenceEndpointZoom - 14.1));
     const zoomFlightExtraSec =
       sequenceEndpointCount >= 2 ? extraZoom * 0.65 : extraZoom * 0.40;
     baseSec += zoomFlightExtraSec;
@@ -382,9 +383,9 @@ export function computeViewportFitZoom(
   const safeRatio = 0.68;
 
   // MapLibre 512px tile ground resolution at zoom 0 on equator is ~78.2715 km/px
-  const zx = Math.log2((safeW * safeRatio * 78.2715 * cosLat) / Math.max(0.07, spanWidthKm));
+  const zx = Math.log2((safeW * safeRatio * 78.2715 * cosLat) / Math.max(0.002, spanWidthKm));
   const zy = Math.log2(
-    (safeH * safeRatio * 78.2715 * cosLat * cosPitch) / Math.max(0.07, spanHeightKm)
+    (safeH * safeRatio * 78.2715 * cosLat * cosPitch) / Math.max(0.002, spanHeightKm)
   );
 
   return Math.max(minZoom, Math.min(maxZoom, Math.min(zx, zy)));
@@ -553,6 +554,108 @@ function advanceSequenceZoom(
   return { zoom, reachedBase: true };
 }
 
+function computeLocalHopZoomDip(
+  distKm: number,
+  startZoom: number,
+  targetZoom: number,
+  latDeg: number,
+  viewportWidth: number,
+  hopDuration: number,
+  minZoom: number
+): number {
+  if (hopDuration < 0.45) return 0;
+
+  const midBaseZoom = (startZoom + targetZoom) / 2;
+  const cosLat = Math.max(0.15, Math.cos((latDeg * Math.PI) / 180));
+  const viewportWidthKm = Math.max(
+    0.05,
+    viewportWidth * ((78.2715 * cosLat) / Math.pow(2, midBaseZoom))
+  );
+  const hopViewports = distKm / viewportWidthKm;
+  if (hopViewports <= 0.65) return 0;
+
+  const idealDip = Math.log2(hopViewports / 0.65);
+  const maxAllowedDip = Math.max(0.15, midBaseZoom - minZoom);
+  const maxSmoothDip = Math.max(
+    0.05,
+    (3.70 * hopDuration - 1.35 * Math.abs(targetZoom - startZoom)) / 3.08
+  );
+  const dip = Math.min(idealDip, maxAllowedDip, maxSmoothDip);
+  return dip >= 0.15 ? dip : 0;
+}
+
+function emitLocalHopKeyframes(
+  keyframes: CameraKeyframe[],
+  prevEv: ObsEvent | null,
+  ev: ObsEvent,
+  distToPrev: number,
+  startCenter: [number, number],
+  startZoom: number,
+  targetCenter: [number, number],
+  targetZoom: number,
+  prevWasHopOrFlight: boolean,
+  lastKeyframeTime: number,
+  viewportWidth: number,
+  minZoom: number
+): { lastKeyframeTime: number; skipNormalEmit: boolean } {
+  const rawHopDuration = prevEv ? Math.max(0.05, ev.t - prevEv.t) : 0.5;
+  const settleSec =
+    prevWasHopOrFlight && prevEv && rawHopDuration >= 1.0
+      ? Math.min(0.25, rawHopDuration * 0.14)
+      : 0;
+  const departureTime = prevEv
+    ? Math.max(lastKeyframeTime + 0.01, prevEv.t + settleSec)
+    : lastKeyframeTime + 0.01;
+  const activeHopDuration = Math.max(0.05, ev.t - departureTime);
+  const hopZoomDip = computeLocalHopZoomDip(
+    distToPrev,
+    startZoom,
+    targetZoom,
+    targetCenter[1],
+    viewportWidth,
+    activeHopDuration,
+    minZoom
+  );
+
+  if (hopZoomDip > 0) {
+    keyframes.push({
+      t: departureTime,
+      center: startCenter,
+      zoom: startZoom,
+      pitch: 22,
+      bearing: 0,
+      flight: {
+        duration: activeHopDuration,
+        targetCenter,
+        targetZoom,
+        zoomDip: hopZoomDip,
+        targetPitch: ev.isHighlight ? 26 : 22,
+      },
+    });
+    keyframes.push({
+      t: ev.t,
+      center: targetCenter,
+      zoom: targetZoom,
+      pitch: ev.isHighlight ? 26 : 22,
+      bearing: 0,
+    });
+    return { lastKeyframeTime: ev.t, skipNormalEmit: true };
+  }
+
+  if (settleSec > 0 && departureTime > lastKeyframeTime + 0.01 && departureTime < ev.t - 0.01) {
+    keyframes.push({
+      t: departureTime,
+      center: startCenter,
+      zoom: startZoom,
+      pitch: 22,
+      bearing: 0,
+    });
+    return { lastKeyframeTime: departureTime, skipNormalEmit: false };
+  }
+
+  return { lastKeyframeTime, skipNormalEmit: false };
+}
+
 function computeCenteredArrivalTarget(
   coord: [number, number],
   nextCoords: [number, number][]
@@ -574,8 +677,9 @@ export function generateCameraKeyframes(
   const {
     minZoom = 2.5,
     sequenceBaseZoom = 14.1,
-    maxZoom = Math.min(16.8, sequenceBaseZoom + 1.15),
+    maxZoom = Math.min(23.5, sequenceBaseZoom + 1.15),
     zoomInRate = 0.12,
+    sequenceMaxSpanKm = SEQUENCE_MAX_SPAN_KM,
     arcFlyDistanceKm = 6.5,
     viewportWidth = 1280,
     viewportHeight = 720,
@@ -592,7 +696,7 @@ export function generateCameraKeyframes(
   const seqMeta = assignSequenceIds(
     events.map((e) => ({ obs: e.observation, coordinates: e.coordinates })),
     sequenceType,
-    SEQUENCE_MAX_SPAN_KM,
+    sequenceMaxSpanKm,
     SEQUENCE_MAX_TIME_GAP_HOURS,
     arcFlyDistanceKm
   );
@@ -600,7 +704,7 @@ export function generateCameraKeyframes(
   const portraitOffset = computePortraitZoomOffset(viewportWidth, viewportHeight);
   const nonSeqZoom = Math.max(minZoom, NON_SEQUENCE_ZOOM + portraitOffset);
   const baseSeqZoom = Math.max(minZoom, sequenceBaseZoom + portraitOffset);
-  const ceilingSeqZoom = Math.max(baseSeqZoom, Math.min(17.5, maxZoom + portraitOffset));
+  const ceilingSeqZoom = Math.max(baseSeqZoom, Math.min(24.0, maxZoom + portraitOffset));
   const seqHopKm = getEffectiveLocalHopKm(baseSeqZoom);
 
   const keyframes: CameraKeyframe[] = [];
@@ -656,6 +760,7 @@ export function generateCameraKeyframes(
   let currentZoom = initialZoom;
   let lastKeyframeTime = 0;
   let hasReachedSeqBaseZoom = isStartSequence && Math.abs(initialZoom - baseSeqZoom) < 0.05;
+  let prevWasHopOrFlight = false;
 
   // Rolling trailing point buffer for continuous gliding centroid motion
   const recentPoints: { coord: [number, number]; t: number }[] = [];
@@ -666,9 +771,25 @@ export function generateCameraKeyframes(
     const distToPrev = prevEv ? calculateDistanceKm(prevEv.coordinates, ev.coordinates) : 0;
 
     if (prevEv && distToPrev >= arcFlyDistanceKm) {
-      // Long-distance transition (>= arcFlyDistanceKm): continuous arc flight landing at calm nonSeqZoom
-      const flightDuration = Math.max(0.5, ev.t - prevEv.t);
-      const flightStart = Math.max(lastKeyframeTime + 0.01, ev.t - flightDuration);
+      // Long-distance transition (>= arcFlyDistanceKm): continuous arc flight with optional stopover settle hold
+      const rawDuration = Math.max(0.5, ev.t - prevEv.t);
+      const settleSec =
+        prevWasHopOrFlight && rawDuration >= 1.2
+          ? Math.min(0.25, rawDuration * 0.12)
+          : 0;
+      if (settleSec > 0 && prevEv.t > lastKeyframeTime + 0.02) {
+        keyframes.push({
+          t: prevEv.t,
+          center: [currentCenter[0], currentCenter[1]],
+          zoom: currentZoom,
+          pitch: 22,
+          bearing: 0,
+        });
+        lastKeyframeTime = prevEv.t;
+      }
+
+      const flightStart = Math.max(lastKeyframeTime + 0.01, prevEv.t + settleSec);
+      const flightDuration = Math.max(0.5, ev.t - flightStart);
 
       const startCenter: [number, number] = [currentCenter[0], currentCenter[1]];
       const startZoom = currentZoom;
@@ -746,6 +867,7 @@ export function generateCameraKeyframes(
       lastKeyframeTime = ev.t;
       hasReachedSeqBaseZoom =
         arrivesAtSequence && Math.abs(targetZoom - baseSeqZoom) < 0.05;
+      prevWasHopOrFlight = true;
       recentPoints.length = 0;
       recentPoints.push({ coord: ev.coordinates, t: ev.t });
     } else {
@@ -758,6 +880,7 @@ export function generateCameraKeyframes(
       const timeDelta = prevEv ? Math.max(0.01, ev.t - prevEv.t) : 0.5;
       const nextSameSeqEv = i + 1 < events.length && seqMeta[i + 1].seqId === meta.seqId ? events[i + 1] : null;
       let shouldForceEmit = false;
+      let skipNormalEmit = false;
 
       if (isSeqResetByTime) {
         if (prevEv && prevEv.t > lastKeyframeTime + 0.02) {
@@ -806,6 +929,7 @@ export function generateCameraKeyframes(
           0.40
         );
         shouldForceEmit = true;
+        prevWasHopOrFlight = false;
       } else if (isSeqResetByArea && distToPrev >= localHopKm) {
         if (prevEv && prevEv.t > lastKeyframeTime + 0.02) {
           keyframes.push({
@@ -817,6 +941,9 @@ export function generateCameraKeyframes(
           });
           lastKeyframeTime = prevEv.t;
         }
+
+        const startCenter: [number, number] = [currentCenter[0], currentCenter[1]];
+        const startZoom = currentZoom;
 
         recentPoints.length = 0;
         recentPoints.push({ coord: ev.coordinates, t: ev.t });
@@ -835,24 +962,44 @@ export function generateCameraKeyframes(
             )
           : nonSeqZoom;
 
-        currentZoom = stepZoomToward(
-          currentZoom,
+        const targetZoom = stepZoomToward(
+          startZoom,
           targetResetZoom,
           SEQUENCE_TRANSITION_ZOOM_RATE,
           timeDelta
         );
-        hasReachedSeqBaseZoom = isSequence && Math.abs(currentZoom - baseSeqZoom) < 0.05;
+        hasReachedSeqBaseZoom = isSequence && Math.abs(targetZoom - baseSeqZoom) < 0.05;
 
-        currentCenter = clampCenterToKeepCoordVisible(
+        const targetCenter = clampCenterToKeepCoordVisible(
           desiredCenter,
-          currentZoom,
+          targetZoom,
           ev.coordinates,
           viewportWidth,
           viewportHeight,
           22,
           0.40
         );
-        shouldForceEmit = true;
+
+        const hopResult = emitLocalHopKeyframes(
+          keyframes,
+          prevEv,
+          ev,
+          distToPrev,
+          startCenter,
+          startZoom,
+          targetCenter,
+          targetZoom,
+          prevWasHopOrFlight,
+          lastKeyframeTime,
+          viewportWidth,
+          minZoom
+        );
+        lastKeyframeTime = hopResult.lastKeyframeTime;
+        skipNormalEmit = hopResult.skipNormalEmit;
+        currentZoom = targetZoom;
+        currentCenter = targetCenter;
+        shouldForceEmit = !skipNormalEmit;
+        prevWasHopOrFlight = true;
       } else if (!isSeqResetByArea && distToPrev >= localHopKm) {
         // Local hop (>= localHopKm) within same sequence: emit departure keyframe, clear stale centroid, center over new drop
         if (prevEv && prevEv.t > lastKeyframeTime + 0.02) {
@@ -865,6 +1012,9 @@ export function generateCameraKeyframes(
           });
           lastKeyframeTime = prevEv.t;
         }
+
+        const startCenter: [number, number] = [currentCenter[0], currentCenter[1]];
+        const startZoom = currentZoom;
 
         recentPoints.length = 0;
         recentPoints.push({ coord: ev.coordinates, t: ev.t });
@@ -887,45 +1037,66 @@ export function generateCameraKeyframes(
           seqCeiling
         );
 
+        let targetZoom = startZoom;
         if (!isSequence) {
-          currentZoom = stepZoomToward(
-            currentZoom,
+          targetZoom = stepZoomToward(
+            startZoom,
             nonSeqZoom,
             SEQUENCE_TRANSITION_ZOOM_RATE,
             timeDelta
           );
           hasReachedSeqBaseZoom = false;
         } else if (distToPrev >= 1.8) {
-          currentZoom = Math.max(
+          targetZoom = Math.max(
             minZoom,
             Math.min(
               comfortZoom,
-              currentZoom - Math.min(0.35, SEQUENCE_TRANSITION_ZOOM_RATE * timeDelta)
+              startZoom - Math.min(0.35, SEQUENCE_TRANSITION_ZOOM_RATE * timeDelta)
             )
           );
         } else {
           const nextZoom = advanceSequenceZoom(
-            currentZoom,
+            startZoom,
             comfortZoom,
             baseSeqZoom,
             hasReachedSeqBaseZoom,
             zoomInRate,
             timeDelta
           );
-          currentZoom = nextZoom.zoom;
+          targetZoom = nextZoom.zoom;
           hasReachedSeqBaseZoom = nextZoom.reachedBase;
         }
 
-        currentCenter = clampCenterToKeepCoordVisible(
+        const targetCenter = clampCenterToKeepCoordVisible(
           desiredCenter,
-          currentZoom,
+          targetZoom,
           ev.coordinates,
           viewportWidth,
           viewportHeight,
           22,
           0.40
         );
-        shouldForceEmit = true;
+
+        const hopResult = emitLocalHopKeyframes(
+          keyframes,
+          prevEv,
+          ev,
+          distToPrev,
+          startCenter,
+          startZoom,
+          targetCenter,
+          targetZoom,
+          prevWasHopOrFlight,
+          lastKeyframeTime,
+          viewportWidth,
+          minZoom
+        );
+        lastKeyframeTime = hopResult.lastKeyframeTime;
+        skipNormalEmit = hopResult.skipNormalEmit;
+        currentZoom = targetZoom;
+        currentCenter = targetCenter;
+        shouldForceEmit = !skipNormalEmit;
+        prevWasHopOrFlight = true;
       } else {
         recentPoints.push({ coord: ev.coordinates, t: ev.t });
         if (recentPoints.length > 6) {
@@ -998,14 +1169,16 @@ export function generateCameraKeyframes(
           22,
           0.40
         );
+        prevWasHopOrFlight = false;
       }
 
       const shouldEmit =
-        shouldForceEmit ||
-        ev.t - lastKeyframeTime >= 0.28 ||
-        distToPrev >= localHopKm ||
-        ev.isHighlight ||
-        i === events.length - 1;
+        !skipNormalEmit &&
+        (shouldForceEmit ||
+          ev.t - lastKeyframeTime >= 0.28 ||
+          distToPrev >= localHopKm ||
+          ev.isHighlight ||
+          i === events.length - 1);
 
       if (shouldEmit && ev.t > lastKeyframeTime + 0.005) {
         keyframes.push({

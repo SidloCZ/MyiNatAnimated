@@ -92,6 +92,14 @@ export const TimingControlsPopover: React.FC<TimingControlsPopoverProps> = ({
     });
   };
 
+  const handleSequenceSpanChange = (sequenceMaxSpanKm: number) => {
+    onChange({
+      ...value,
+      isAuto: false,
+      sequenceMaxSpanKm,
+    });
+  };
+
   const handleResetAuto = () => {
     onChange({ ...autoPreset, isAuto: true });
   };
@@ -123,7 +131,7 @@ export const TimingControlsPopover: React.FC<TimingControlsPopoverProps> = ({
       </button>
 
       {isOpen && (
-        <div className="absolute bottom-full left-0 mb-2.5 w-72 sm:w-80 p-4 rounded-2xl bg-slate-900/95 border border-slate-800 shadow-2xl backdrop-blur-md z-40 space-y-3.5">
+        <div className="absolute bottom-full left-0 mb-2.5 w-72 sm:w-80 max-h-[75vh] overflow-y-auto p-4 rounded-2xl bg-slate-900/95 border border-slate-800 shadow-2xl backdrop-blur-md z-40 space-y-3.5">
           {/* Header + Auto preset button */}
           <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
             <span className="text-xs font-bold text-white tracking-tight">{t.pacingTitle}</span>
@@ -211,8 +219,8 @@ export const TimingControlsPopover: React.FC<TimingControlsPopoverProps> = ({
             </div>
             <input
               type="range"
-              min={12.0}
-              max={16.5}
+              min={5}
+              max={23}
               step={0.2}
               value={value.sequenceBaseZoom}
               onChange={(e) => handleSequenceZoomChange(Number(e.target.value))}
@@ -237,6 +245,26 @@ export const TimingControlsPopover: React.FC<TimingControlsPopoverProps> = ({
               value={value.sequenceZoomRate}
               onChange={(e) => handleGradualZoomChange(Number(e.target.value))}
               aria-label={t.gradualZoomLabel}
+              className={sliderClass}
+            />
+          </div>
+
+          {/* 6. Sequence spatial span limit */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-slate-300 font-medium">{t.sequenceSpanLabel}</span>
+              <span className="tabular-nums font-semibold text-emerald-400">
+                {value.sequenceMaxSpanKm.toFixed(1)}&nbsp;km
+              </span>
+            </div>
+            <input
+              type="range"
+              min={1.0}
+              max={6.0}
+              step={0.5}
+              value={value.sequenceMaxSpanKm}
+              onChange={(e) => handleSequenceSpanChange(Number(e.target.value))}
+              aria-label={t.sequenceSpanLabel}
               className={sliderClass}
             />
           </div>

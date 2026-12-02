@@ -252,6 +252,7 @@ describe('cameraDirector', () => {
     expect(auto.flightSpeedMultiplier).toBe(1.0);
     expect(auto.sequenceBaseZoom).toBe(14.1);
     expect(auto.sequenceZoomRate).toBe(0.12);
+    expect(auto.sequenceMaxSpanKm).toBe(2.5);
     expect(auto.cardDurationSeconds).toBe(2.0);
   });
 
@@ -326,7 +327,7 @@ describe('cameraDirector', () => {
     expect(offScreen).toHaveLength(0);
   });
 
-  it('groups sequences by <= 2h time continuity (or same calendar day) and <= 4 km area span', () => {
+  it('groups sequences by <= 2h time continuity (or same calendar day) and <= 2.5 km default area span', () => {
     const obsMorning1 = makeObs(1, 14.4, 50.08, 0);
     obsMorning1.time_observed_at = '2026-06-01T08:00:00Z';
     obsMorning1.observed_on = '2026-06-01';
@@ -357,12 +358,12 @@ describe('cameraDirector', () => {
     expect(isWithinSequenceTimeWindow(obsDateOnlyA1, obsDateOnlyA2)).toBe(true);
     expect(isWithinSequenceTimeWindow(obsDateOnlyA2, obsDateOnlyB)).toBe(false);
 
-    // Points within 2h that cross > 4 km bounding-box diagonal must split into a new seqId
+    // Points within 2h that cross > 2.5 km bounding-box diagonal must split into a new seqId by default
     const spread1 = makeObs(7, 14.40, 50.08, 3);
     spread1.time_observed_at = '2026-06-04T10:00:00Z';
-    const spread2 = makeObs(8, 14.435, 50.08, 3); // ~2.5 km east
+    const spread2 = makeObs(8, 14.425, 50.08, 3); // ~1.79 km east (<= 2.5 km)
     spread2.time_observed_at = '2026-06-04T10:20:00Z';
-    const spread3 = makeObs(9, 14.47, 50.08, 3); // ~5.0 km from spread1 -> exceeds 4 km limit
+    const spread3 = makeObs(9, 14.45, 50.08, 3); // ~3.57 km from spread1 (> 2.5 km default limit)
     spread3.time_observed_at = '2026-06-04T10:40:00Z';
 
     const groups = assignSequenceIds([
@@ -748,5 +749,115 @@ describe('cameraDirector', () => {
       (r) => r.dropScreen.status === 'OFF_SCREEN' || r.dropScreen.status === 'BEHIND_CAMERA'
     );
     expect(offScreen).toHaveLength(0);
+  });
+
+  it('zooms out proportionally on multi-viewport local hops, pauses briefly at stopovers, and supports 5..23 sequence zoom (#326-#332)', () => {
+    const baseMs = Date.parse('2026-07-08T09:00:00Z');
+    const seqData: [number, [number, number], number][] = [
+      [325, [15.0005, 50.7255], 0],
+      [326, [15.0004, 50.7254], 1],
+      [327, [15.0011, 50.7243], 3],
+      [328, [15.00175, 50.72367], 5],
+      [329, [15.01183, 50.72926], 8],  // 0.94 km hop
+      [330, [15.05833, 50.76129], 15], // 4.84 km hop (> 2.5 km area limit)
+      [331, [15.06090, 50.76180], 17],
+      [332, [15.07360, 50.75880], 20],
+    ];
+
+    const observations = seqData.map(([id, [lng, lat], mins]) => {
+      const obs = makeObs(id, lng, lat, 7);
+      const iso = new Date(baseMs + mins * 60_000).toISOString();
+      obs.time_observed_at = iso;
+      obs.observed_on = '2026-07-08';
+      return obs;
+    });
+
+    const tl = buildTimeline(observations, {
+      pointsPerSecond: 6,
+      flightSpeedMultiplier: 1.0,
+      sequenceBaseZoom: 16.0,
+      viewportWidth: 1102,
+      viewportHeight: 510,
+    });
+
+    const ev328 = tl.events[3];
+    const ev329 = tl.events[4];
+    const ev330 = tl.events[5];
+
+    // 1. #328 -> #329 (0.94 km at zoom ~16.4) performs a proportional mini zoom-out arc
+    const camMid328_329 = interpolateCamera(tl.cameraKeyframes, (ev328.t + ev329.t) / 2);
+    expect(camMid328_329.zoom).toBeLessThan(15.6);
+
+    // 2. #329 holds briefly before #330 departure
+    const camHold329 = interpolateCamera(tl.cameraKeyframes, ev329.t + 0.15);
+    expect(calculateDistanceKm(camHold329.center, ev329.coordinates)).toBeLessThan(0.02);
+
+    // 3. #329 -> #330 (4.84 km) zooms out proportionally mid-hop (< 14.2)
+    const camMid329_330 = interpolateCamera(tl.cameraKeyframes, (ev329.t + ev330.t) / 2);
+    expect(camMid329_330.zoom).toBeLessThan(14.2);
+
+    // 4. sequenceMaxSpanKm = 5.5 keeps ~3.57 km spread in one sequence, while default 2.5 splits it
+    const spreadBase = Date.parse('2026-07-09T10:00:00Z');
+    const spreadItems = [
+      { lng: 14.40, mins: 0 },
+      { lng: 14.425, mins: 10 },
+      { lng: 14.45, mins: 20 },
+    ].map((pt, idx) => {
+      const obs = makeObs(350 + idx, pt.lng, 50.08, 8);
+      obs.time_observed_at = new Date(spreadBase + pt.mins * 60_000).toISOString();
+      obs.observed_on = '2026-07-09';
+      return { obs, coordinates: obs.geojson!.coordinates };
+    });
+    const splitDefault = assignSequenceIds(spreadItems, 'observed');
+    const groupedWide = assignSequenceIds(spreadItems, 'observed', 5.5);
+    expect(splitDefault[2].seqId).not.toBe(splitDefault[0].seqId);
+    expect(groupedWide[2].seqId).toBe(groupedWide[0].seqId);
+
+    // 5. Extreme sequenceBaseZoom bounds (5.0 .. 23.0) stay smooth (< 0.20 per 50 ms) with zero off-screen drops
+    const tightObs: InatObservation[] = Array.from({ length: 8 }, (_, idx) => {
+      const obs = makeObs(400 + idx, 14.40 + (idx % 3) * 0.00001, 50.08 + Math.floor(idx / 3) * 0.00001, 9);
+      obs.time_observed_at = new Date(spreadBase + (60 + idx) * 60_000).toISOString();
+      obs.observed_on = '2026-07-09';
+      return obs;
+    });
+
+    const tlMinZoom = buildTimeline(tightObs, {
+      pointsPerSecond: 4,
+      sequenceBaseZoom: 5.0,
+      viewportWidth: 1280,
+      viewportHeight: 720,
+    });
+    const tlMaxZoom = buildTimeline(tightObs, {
+      pointsPerSecond: 4,
+      sequenceBaseZoom: 23.0,
+      viewportWidth: 1280,
+      viewportHeight: 720,
+    });
+
+    expect(interpolateCamera(tlMinZoom.cameraKeyframes, tlMinZoom.events[0].t).zoom).toBeLessThanOrEqual(5.2);
+    expect(interpolateCamera(tlMaxZoom.cameraKeyframes, tlMaxZoom.events[0].t).zoom).toBeGreaterThanOrEqual(22.5);
+
+    for (const checkTl of [tl, tlMinZoom, tlMaxZoom]) {
+      let prevZoom: number | null = null;
+      for (let t = 0; t <= checkTl.duration; t += 0.05) {
+        const cam = interpolateCamera(checkTl.cameraKeyframes, t);
+        if (prevZoom !== null) {
+          expect(Math.abs(cam.zoom - prevZoom)).toBeLessThan(0.20);
+        }
+        prevZoom = cam.zoom;
+      }
+
+      const analysis = analyzeTimelineWindow({
+        timeline: checkTl,
+        currentTime: 0,
+        radius: 'all',
+        viewportWidth: 1102,
+        viewportHeight: 510,
+      });
+      const out = analysis.rows.filter(
+        (r) => r.dropScreen.status === 'OFF_SCREEN' || r.dropScreen.status === 'BEHIND_CAMERA'
+      );
+      expect(out).toHaveLength(0);
+    }
   });
 });

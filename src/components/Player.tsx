@@ -133,6 +133,7 @@ export const Player: React.FC<PlayerProps> = ({
       cardDurationSeconds: timelineProp.cardDurationSeconds ?? 2.0,
       sequenceBaseZoom: 14.1,
       sequenceZoomRate: 0.12,
+      sequenceMaxSpanKm: 2.5,
     };
   }, [observations, highlightCount, sequenceType, timelineProp.cardDurationSeconds]);
 
@@ -152,6 +153,7 @@ export const Player: React.FC<PlayerProps> = ({
       highlightPauseSeconds: pacingSettings.cardDurationSeconds,
       sequenceBaseZoom: pacingSettings.sequenceBaseZoom,
       sequenceZoomRate: pacingSettings.sequenceZoomRate,
+      sequenceMaxSpanKm: pacingSettings.sequenceMaxSpanKm,
       viewportWidth: viewportSize.width,
       viewportHeight: viewportSize.height,
     });
@@ -385,6 +387,7 @@ export const Player: React.FC<PlayerProps> = ({
       style: MAP_STYLES.dark.style,
       center: initialKeyframe.center,
       zoom: initialKeyframe.zoom,
+      maxZoom: 24,
       pitch: initialKeyframe.pitch,
       bearing: initialKeyframe.bearing,
       interactive: true,
@@ -929,6 +932,7 @@ export const Player: React.FC<PlayerProps> = ({
             highlightPauseSeconds: pacingSettings.cardDurationSeconds,
             sequenceBaseZoom: pacingSettings.sequenceBaseZoom,
             sequenceZoomRate: pacingSettings.sequenceZoomRate,
+            sequenceMaxSpanKm: pacingSettings.sequenceMaxSpanKm,
             viewportWidth: exportViewport.w,
             viewportHeight: exportViewport.h,
           })

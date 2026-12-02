@@ -26,6 +26,7 @@ export interface TimelineBuilderOptions {
   flightSpeedMultiplier?: number;
   sequenceBaseZoom?: number;
   sequenceZoomRate?: number;
+  sequenceMaxSpanKm?: number;
   viewportWidth?: number;
   viewportHeight?: number;
 }
@@ -97,6 +98,7 @@ export function computeAutoPacing(
     cardDurationSeconds,
     sequenceBaseZoom: 14.1,
     sequenceZoomRate: 0.12,
+    sequenceMaxSpanKm: SEQUENCE_MAX_SPAN_KM,
   };
 }
 
@@ -115,6 +117,7 @@ export function buildTimeline(
     flightSpeedMultiplier = 1.0,
     sequenceBaseZoom = 14.1,
     sequenceZoomRate = 0.12,
+    sequenceMaxSpanKm = SEQUENCE_MAX_SPAN_KM,
     viewportWidth = 1280,
     viewportHeight = 720,
   } = options;
@@ -195,7 +198,7 @@ export function buildTimeline(
       coordinates: p.obs.geojson?.coordinates || [15.47, 49.81],
     })),
     sequenceType,
-    SEQUENCE_MAX_SPAN_KM,
+    sequenceMaxSpanKm,
     SEQUENCE_MAX_TIME_GAP_HOURS,
     6.5
   );
@@ -365,8 +368,9 @@ export function buildTimeline(
     viewportHeight,
     arcFlyDistanceKm: 6.5,
     sequenceBaseZoom,
-    maxZoom: Math.min(16.8, sequenceBaseZoom + 1.15),
+    maxZoom: Math.min(23.5, sequenceBaseZoom + 1.15),
     zoomInRate: sequenceZoomRate,
+    sequenceMaxSpanKm,
     flightSpeedMultiplier,
     sequenceType,
   });
