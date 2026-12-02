@@ -1,4 +1,5 @@
 import { TimelineData, ObsEvent } from '../types/timeline';
+import { VideoAspectRatio } from '../types/export';
 import { PreloadedSprites } from './spriteAtlas';
 import { getPlaybackStatsAtTime } from './timelineBuilder';
 import { Language, formatLocalizedDate, translations } from '../i18n/translations';
@@ -8,6 +9,42 @@ import {
   clipSegmentToCameraFrustum,
   isCoordInCameraFrustum,
 } from './projectionClip';
+
+export interface SplitPanelRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface SplitLayoutGeometry {
+  direction: 'horizontal' | 'vertical';
+  photoRect: SplitPanelRect;
+  mapRect: SplitPanelRect;
+}
+
+export function computeSplitLayout(
+  width: number,
+  height: number,
+  aspectRatio: VideoAspectRatio
+): SplitLayoutGeometry {
+  if (aspectRatio === '9:16') {
+    const photoH = Math.round(height * 0.42);
+    return {
+      direction: 'vertical',
+      photoRect: { x: 0, y: 0, w: width, h: photoH },
+      mapRect: { x: 0, y: photoH, w: width, h: height - photoH },
+    };
+  }
+
+  const ratio = aspectRatio === '1:1' ? 0.45 : 0.42;
+  const photoW = Math.round(width * ratio);
+  return {
+    direction: 'horizontal',
+    photoRect: { x: 0, y: 0, w: photoW, h: height },
+    mapRect: { x: photoW, y: 0, w: width - photoW, h: height },
+  };
+}
 
 export interface DopamineRenderOptions {
   ctx: CanvasRenderingContext2D;
@@ -106,7 +143,12 @@ export function renderDopamineFrame(options: DopamineRenderOptions) {
     // Dot on map - clean, crisp cartographic marker
     ctx.save();
     const isNew = age < 0.25;
-    const baseRadius = ev.isHighlight ? 5.5 : 4.0;
+    const combinedCount = ev.combinedCount ?? 1;
+    const rawBaseRadius = ev.isHighlight ? 5.5 : 4.0;
+    const baseRadius =
+      combinedCount > 1
+        ? Math.min(8.5, rawBaseRadius + Math.log2(combinedCount) * 1.2)
+        : rawBaseRadius;
     const radius = isNew ? baseRadius * 1.25 : baseRadius;
 
     ctx.beginPath();
@@ -118,6 +160,26 @@ export function renderDopamineFrame(options: DopamineRenderOptions) {
     ctx.lineWidth = ev.isHighlight ? 2.0 : 1.2;
     ctx.strokeStyle = '#ffffff';
     ctx.stroke();
+
+    if (combinedCount > 1) {
+      const pillText = `\u00D7${combinedCount}`;
+      ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      const pillTextW = ctx.measureText(pillText).width;
+      const pillW = pillTextW + 8;
+      const pillH = 14;
+      const pillX = pt.x + radius + 3;
+      const pillY = pt.y - radius - pillH * 0.6;
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.lineWidth = 1;
+      roundRect(ctx, pillX, pillY, pillW, pillH, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(pillText, pillX + 4, pillY + 10.5);
+    }
 
     ctx.restore();
 
@@ -258,21 +320,21 @@ function drawExportHud(
   const obsText = `${obsCount} / ${totalObs}`;
   const speciesText = `${speciesCount}`;
 
-  ctx.font = `${Math.round(12 * uiScale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+  ctx.font = `${Math.round(13 * uiScale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
   const obsLabelWidth = ctx.measureText(obsLabel).width;
   const speciesLabelWidth = ctx.measureText(speciesLabel).width;
 
-  ctx.font = `bold ${Math.round(12 * uiScale)}px monospace`;
+  ctx.font = `bold ${Math.round(13 * uiScale)}px monospace`;
   const obsTextWidth = ctx.measureText(obsText).width;
   const speciesCountWidth = ctx.measureText(speciesText).width;
 
   // Calculate needed content width to ensure no labels ever truncate or clip
   const contentWidth = 16 * uiScale + obsLabelWidth + 6 * uiScale + obsTextWidth + 14 * uiScale + speciesLabelWidth + 5 * uiScale + speciesCountWidth + 16 * uiScale;
-  const hudW = Math.min(Math.max(320 * uiScale, contentWidth), width - padX * 2);
-  const hudH = 58 * uiScale;
+  const hudW = Math.min(Math.max(336 * uiScale, contentWidth), width - padX * 2);
+  const hudH = 60 * uiScale;
 
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.90)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
   ctx.lineWidth = 1.5 * uiScale;
 
   roundRect(ctx, padX, padY, hudW, hudH, 12 * uiScale);
@@ -285,23 +347,23 @@ function drawExportHud(
   ctx.fillText(formattedDate || 'iNaturalist', padX + 16 * uiScale, padY + 25 * uiScale);
 
   // Live counters below
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = `${Math.round(12 * uiScale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-  ctx.fillText(obsLabel, padX + 16 * uiScale, padY + 45 * uiScale);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = `${Math.round(13 * uiScale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+  ctx.fillText(obsLabel, padX + 16 * uiScale, padY + 47 * uiScale);
 
-  ctx.fillStyle = '#74ac00';
-  ctx.font = `bold ${Math.round(12 * uiScale)}px monospace`;
-  ctx.fillText(obsText, padX + 16 * uiScale + obsLabelWidth + 6 * uiScale, padY + 45 * uiScale);
+  ctx.fillStyle = '#f1f5f9';
+  ctx.font = `bold ${Math.round(13 * uiScale)}px monospace`;
+  ctx.fillText(obsText, padX + 16 * uiScale + obsLabelWidth + 6 * uiScale, padY + 47 * uiScale);
 
   const speciesX = padX + 16 * uiScale + obsLabelWidth + obsTextWidth + 14 * uiScale;
 
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = `${Math.round(12 * uiScale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-  ctx.fillText(speciesLabel, speciesX, padY + 45 * uiScale);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = `${Math.round(13 * uiScale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+  ctx.fillText(speciesLabel, speciesX, padY + 47 * uiScale);
 
-  ctx.fillStyle = '#22d3ee';
-  ctx.font = `bold ${Math.round(12 * uiScale)}px monospace`;
-  ctx.fillText(speciesText, speciesX + speciesLabelWidth + 5 * uiScale, padY + 45 * uiScale);
+  ctx.fillStyle = '#74ac00';
+  ctx.font = `bold ${Math.round(13 * uiScale)}px monospace`;
+  ctx.fillText(speciesText, speciesX + speciesLabelWidth + 5 * uiScale, padY + 47 * uiScale);
 
   ctx.restore();
 }
@@ -330,8 +392,8 @@ function drawHighlightCard(
     opacity = 1 - p;
   }
 
-  const cardW = Math.min(370 * uiScale, width - 40 * uiScale);
-  const cardH = 115 * uiScale;
+  const cardW = Math.min(390 * uiScale, width - 40 * uiScale);
+  const cardH = 124 * uiScale;
   const cardX = (width - cardW) / 2;
   const cardY = height - cardH - bottomMargin + slideY;
 
@@ -339,8 +401,8 @@ function drawHighlightCard(
   ctx.globalAlpha = Math.max(0, Math.min(1, opacity));
 
   // Frosted dark background
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.90)';
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
   ctx.lineWidth = 1.5 * uiScale;
 
   roundRect(ctx, cardX, cardY, cardW, cardH, 14 * uiScale);
@@ -348,9 +410,9 @@ function drawHighlightCard(
   ctx.stroke();
 
   // Photo thumbnail on the left
-  const photoSize = 90 * uiScale;
-  const photoX = cardX + 12 * uiScale;
-  const photoY = cardY + 12 * uiScale;
+  const photoSize = 98 * uiScale;
+  const photoX = cardX + 13 * uiScale;
+  const photoY = cardY + 13 * uiScale;
 
   const photoImg = sprites?.photos.get(event.id);
   const hasPhoto = !!photoImg && (photoImg.naturalWidth > 0 || photoImg.width > 0);
@@ -372,48 +434,304 @@ function drawHighlightCard(
 
   // Text details on the right
   const textX = photoX + photoSize + 14 * uiScale;
-  const textMaxW = cardW - (photoSize + 36 * uiScale);
+  const textMaxW = cardW - (photoSize + 40 * uiScale);
 
   // Common name
   ctx.fillStyle = '#ffffff';
-  ctx.font = `bold ${Math.round(15 * uiScale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+  ctx.font = `bold ${Math.round(16 * uiScale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
   const commonName = event.observation.taxon?.preferred_common_name || event.observation.taxon?.name || translations[locale].fallbackObservation;
-  ctx.fillText(truncateText(ctx, commonName, textMaxW), textX, cardY + 28 * uiScale);
+  ctx.fillText(truncateText(ctx, commonName, textMaxW), textX, cardY + 30 * uiScale);
 
   // Scientific name in italics for genus, species, and infraspecific ranks only
   if (event.observation.taxon?.name) {
-    ctx.fillStyle = '#94a3b8';
+    ctx.fillStyle = '#cbd5e1';
     const fontStyle = isItalicTaxonRank(event.observation.taxon?.rank) ? 'italic ' : '';
-    ctx.font = `${fontStyle}${Math.round(13 * uiScale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-    ctx.fillText(truncateText(ctx, event.observation.taxon.name, textMaxW), textX, cardY + 48 * uiScale);
+    ctx.font = `${fontStyle}${Math.round(14 * uiScale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    ctx.fillText(truncateText(ctx, event.observation.taxon.name, textMaxW), textX, cardY + 51 * uiScale);
   }
 
   // Date and place
-  ctx.fillStyle = '#64748b';
-  ctx.font = `${Math.round(11 * uiScale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = `${Math.round(12.5 * uiScale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
   const dateStr = formatLocalizedDate(event.observation.observed_on || '', locale);
   const placeStr = event.observation.place_guess ? ` · ${event.observation.place_guess}` : '';
-  ctx.fillText(truncateText(ctx, `${dateStr}${placeStr}`, textMaxW), textX, cardY + 68 * uiScale);
+  ctx.fillText(truncateText(ctx, `${dateStr}${placeStr}`, textMaxW), textX, cardY + 72 * uiScale);
 
   // Badges: faves & comments with clean SVG sprites
   let badgeX = textX;
-  const iconSize = 14 * uiScale;
+  const iconSize = 15 * uiScale;
   if (sprites && event.favesCount > 0) {
-    ctx.drawImage(sprites.star, badgeX, cardY + 82 * uiScale, iconSize, iconSize);
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = `bold ${Math.round(11 * uiScale)}px sans-serif`;
-    ctx.fillText(`${event.favesCount}`, badgeX + 18 * uiScale, cardY + 93 * uiScale);
-    badgeX += 45 * uiScale;
+    ctx.drawImage(sprites.star, badgeX, cardY + 88 * uiScale, iconSize, iconSize);
+    ctx.fillStyle = '#f1f5f9';
+    ctx.font = `bold ${Math.round(12 * uiScale)}px sans-serif`;
+    ctx.fillText(`${event.favesCount}`, badgeX + 19 * uiScale, cardY + 100 * uiScale);
+    badgeX += 48 * uiScale;
   }
 
   if (sprites && event.commentsCount > 0) {
-    ctx.drawImage(sprites.comment, badgeX, cardY + 82 * uiScale, iconSize, iconSize);
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = `bold ${Math.round(11 * uiScale)}px sans-serif`;
-    ctx.fillText(`${event.commentsCount}`, badgeX + 18 * uiScale, cardY + 93 * uiScale);
+    ctx.drawImage(sprites.comment, badgeX, cardY + 88 * uiScale, iconSize, iconSize);
+    ctx.fillStyle = '#f1f5f9';
+    ctx.font = `bold ${Math.round(12 * uiScale)}px sans-serif`;
+    ctx.fillText(`${event.commentsCount}`, badgeX + 19 * uiScale, cardY + 100 * uiScale);
   }
 
   ctx.restore();
+}
+
+/**
+ * Draws the split-screen observation photo and metadata panel into `rect` for deterministic export.
+ */
+export function drawSplitPanel(
+  ctx: CanvasRenderingContext2D,
+  rect: SplitPanelRect,
+  event: ObsEvent | null,
+  photoImg: HTMLImageElement | null | undefined,
+  sprites?: PreloadedSprites,
+  locale: Language = 'en',
+  aspectRatio: VideoAspectRatio = '16:9'
+): void {
+  const t = translations[locale];
+  const scale = Math.max(0.7, Math.min(1.6, Math.min(rect.w, rect.h) / 420));
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(rect.x, rect.y, rect.w, rect.h);
+  ctx.clip();
+
+  // Panel background
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+
+  // Subtle divider border against map pane
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+  ctx.lineWidth = Math.max(1, 1.5 * scale);
+  ctx.beginPath();
+  if (aspectRatio === '9:16') {
+    ctx.moveTo(rect.x, rect.y + rect.h - 0.5);
+    ctx.lineTo(rect.x + rect.w, rect.y + rect.h - 0.5);
+  } else {
+    ctx.moveTo(rect.x + rect.w - 0.5, rect.y);
+    ctx.lineTo(rect.x + rect.w - 0.5, rect.y + rect.h);
+  }
+  ctx.stroke();
+
+  const pad = Math.round(18 * scale);
+
+  if (!event) {
+    // Waiting / intro card before first highlight
+    const cardW = rect.w - pad * 2;
+    const cardH = Math.min(rect.h - pad * 2, Math.round(200 * scale));
+    const cardX = rect.x + pad;
+    const cardY = rect.y + Math.round((rect.h - cardH) / 2);
+
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.72)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.lineWidth = Math.max(1, scale);
+    roundRect(ctx, cardX, cardY, cardW, cardH, 14 * scale);
+    ctx.fill();
+    ctx.stroke();
+
+    // Accent emerald pill
+    ctx.fillStyle = '#74ac00';
+    roundRect(ctx, cardX + pad, cardY + pad, 36 * scale, 6 * scale, 3 * scale);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `bold ${Math.round(17 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    ctx.fillText(
+      truncateText(ctx, t.splitWaitingTitle, cardW - pad * 2),
+      cardX + pad,
+      cardY + pad + Math.round(28 * scale)
+    );
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = `${Math.round(13 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    drawWrappedText(
+      ctx,
+      t.splitWaitingDesc,
+      cardX + pad,
+      cardY + pad + Math.round(52 * scale),
+      cardW - pad * 2,
+      Math.round(18 * scale),
+      4
+    );
+
+    ctx.restore();
+    return;
+  }
+
+  // Compute photo box and metadata box inside rect
+  const isVerticalTopBar = aspectRatio === '9:16' && rect.w > rect.h * 1.1;
+  let photoBox: SplitPanelRect;
+  let metaBox: SplitPanelRect;
+
+  if (isVerticalTopBar) {
+    const photoW = Math.round((rect.w - pad * 3) * 0.54);
+    const innerH = rect.h - pad * 2;
+    photoBox = { x: rect.x + pad, y: rect.y + pad, w: photoW, h: innerH };
+    metaBox = {
+      x: rect.x + pad * 2 + photoW,
+      y: rect.y + pad,
+      w: rect.w - pad * 3 - photoW,
+      h: innerH,
+    };
+  } else {
+    const photoH = Math.round((rect.h - pad * 3) * 0.64);
+    const innerW = rect.w - pad * 2;
+    photoBox = { x: rect.x + pad, y: rect.y + pad, w: innerW, h: photoH };
+    metaBox = {
+      x: rect.x + pad,
+      y: rect.y + pad * 2 + photoH,
+      w: innerW,
+      h: rect.h - pad * 3 - photoH,
+    };
+  }
+
+  // 1. Photo or clean no-photo fallback
+  const hasPhoto = !!photoImg && (photoImg.naturalWidth > 0 || photoImg.width > 0);
+  if (hasPhoto && photoImg) {
+    ctx.save();
+    roundRect(ctx, photoBox.x, photoBox.y, photoBox.w, photoBox.h, 12 * scale);
+    ctx.clip();
+    drawImageCover(ctx, photoImg, photoBox.x, photoBox.y, photoBox.w, photoBox.h);
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.lineWidth = Math.max(1, scale);
+    roundRect(ctx, photoBox.x, photoBox.y, photoBox.w, photoBox.h, 12 * scale);
+    ctx.stroke();
+  } else {
+    ctx.save();
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.85)';
+    ctx.strokeStyle = event.color;
+    ctx.lineWidth = Math.max(1.5, 2 * scale);
+    roundRect(ctx, photoBox.x, photoBox.y, photoBox.w, photoBox.h, 12 * scale);
+    ctx.fill();
+    ctx.stroke();
+
+    const taxonSprite = sprites?.taxa.get(event.iconicTaxon.toLowerCase()) || sprites?.taxa.get('unknown');
+    if (taxonSprite) {
+      const iconSz = Math.round(Math.min(photoBox.w, photoBox.h) * 0.28);
+      ctx.drawImage(
+        taxonSprite,
+        photoBox.x + (photoBox.w - iconSz) / 2,
+        photoBox.y + (photoBox.h - iconSz) / 2 - 14 * scale,
+        iconSz,
+        iconSz
+      );
+    }
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = `bold ${Math.round(13 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    const noPhotoLabel = truncateText(ctx, t.splitNoPhotoTitle, photoBox.w - pad * 2);
+    const labelW = ctx.measureText(noPhotoLabel).width;
+    ctx.fillText(
+      noPhotoLabel,
+      photoBox.x + Math.max(pad, (photoBox.w - labelW) / 2),
+      photoBox.y + photoBox.h / 2 + 28 * scale
+    );
+    ctx.restore();
+  }
+
+  // 2. Metadata details
+  let cursorY = metaBox.y + Math.round(20 * scale);
+  const maxTextW = Math.max(40, metaBox.w);
+
+  // Common name
+  const commonName =
+    event.observation.taxon?.preferred_common_name ||
+    event.observation.taxon?.name ||
+    t.fallbackObservation;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `bold ${Math.round(18 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+  ctx.fillText(truncateText(ctx, commonName, maxTextW), metaBox.x, cursorY);
+  cursorY += Math.round(22 * scale);
+
+  // Scientific name (italic only when isItalicTaxonRank is true; never CSS capitalize)
+  if (event.observation.taxon?.name) {
+    ctx.fillStyle = '#cbd5e1';
+    const fontStyle = isItalicTaxonRank(event.observation.taxon?.rank) ? 'italic ' : '';
+    ctx.font = `${fontStyle}${Math.round(14 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    ctx.fillText(truncateText(ctx, event.observation.taxon.name, maxTextW), metaBox.x, cursorY);
+    cursorY += Math.round(21 * scale);
+  }
+
+  // Date
+  const dateStr = formatLocalizedDate(
+    event.observation.observed_on || event.dateStr || '',
+    locale
+  );
+  if (dateStr) {
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = `${Math.round(13 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    ctx.fillText(truncateText(ctx, dateStr, maxTextW), metaBox.x, cursorY);
+    cursorY += Math.round(19 * scale);
+  }
+
+  // Place
+  if (event.observation.place_guess) {
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = `${Math.round(12.5 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    ctx.fillText(
+      truncateText(ctx, event.observation.place_guess, maxTextW),
+      metaBox.x,
+      cursorY
+    );
+    cursorY += Math.round(20 * scale);
+  }
+
+  // Faves & comments
+  let badgeX = metaBox.x;
+  const iconSize = Math.round(15 * scale);
+  const badgeTop = Math.min(metaBox.y + metaBox.h - iconSize - 2, cursorY - 6 * scale);
+  if (sprites && event.favesCount > 0) {
+    ctx.drawImage(sprites.star, badgeX, badgeTop, iconSize, iconSize);
+    ctx.fillStyle = '#f1f5f9';
+    ctx.font = `bold ${Math.round(12.5 * scale)}px sans-serif`;
+    ctx.fillText(`${event.favesCount}`, badgeX + iconSize + 5 * scale, badgeTop + iconSize - 2 * scale);
+    badgeX += 54 * scale;
+  }
+
+  if (sprites && event.commentsCount > 0) {
+    ctx.drawImage(sprites.comment, badgeX, badgeTop, iconSize, iconSize);
+    ctx.fillStyle = '#f1f5f9';
+    ctx.font = `bold ${Math.round(12.5 * scale)}px sans-serif`;
+    ctx.fillText(`${event.commentsCount}`, badgeX + iconSize + 5 * scale, badgeTop + iconSize - 2 * scale);
+  }
+
+  ctx.restore();
+}
+
+function drawWrappedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  lineHeight: number,
+  maxLines: number
+) {
+  const words = text.split(/\s+/);
+  let line = '';
+  let lineIdx = 0;
+
+  for (let i = 0; i < words.length; i++) {
+    const testLine = line ? `${line} ${words[i]}` : words[i];
+    if (ctx.measureText(testLine).width > maxWidth && line) {
+      if (lineIdx + 1 >= maxLines) {
+        ctx.fillText(truncateText(ctx, `${line} ${words[i]}`, maxWidth), x, y + lineIdx * lineHeight);
+        return;
+      }
+      ctx.fillText(line, x, y + lineIdx * lineHeight);
+      line = words[i];
+      lineIdx++;
+    } else {
+      line = testLine;
+    }
+  }
+  if (line && lineIdx < maxLines) {
+    ctx.fillText(truncateText(ctx, line, maxWidth), x, y + lineIdx * lineHeight);
+  }
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {

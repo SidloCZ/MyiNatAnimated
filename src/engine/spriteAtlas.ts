@@ -85,7 +85,7 @@ export async function preloadSprites(
   const starCanvas = await renderSvgToCanvasAsync(SVG_ELEMENTS.star || '', '#ffb300', 64);
   const commentCanvas = await renderSvgToCanvasAsync(SVG_ELEMENTS.comment || '', '#00e5ff', 64);
 
-  // Preload highlight photos
+  // Preload highlight photos with bounded worker pool (max 6 concurrent requests)
   const photoMap = new Map<number, HTMLImageElement>();
   let loaded = 0;
   const total = photoUrls.length;
@@ -94,8 +94,14 @@ export async function preloadSprites(
     onProgress(1);
   }
 
-  await Promise.all(
-    photoUrls.map(async ({ id, url }) => {
+  const MAX_CONCURRENCY = 6;
+  const workerCount = Math.min(MAX_CONCURRENCY, total);
+  let nextIndex = 0;
+
+  async function photoWorker() {
+    while (nextIndex < total) {
+      const idx = nextIndex++;
+      const { id, url } = photoUrls[idx];
       try {
         const img = await loadPhotoWithFallback(url);
         if (img) {
@@ -109,8 +115,10 @@ export async function preloadSprites(
           onProgress(loaded / total);
         }
       }
-    })
-  );
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => photoWorker()));
 
   return {
     taxa: taxaMap,

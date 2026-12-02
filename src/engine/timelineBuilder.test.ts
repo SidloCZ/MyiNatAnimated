@@ -121,5 +121,83 @@ describe('timelineBuilder', () => {
     expect(stats3.speciesCount).toBe(2);
     expect(formatCzechDate(stats3.dateStr)).toBe('10.\u00A05.\u00A02024');
   });
+
+  it('combines overlapping points when combineOverlappingPoints is true while keeping highlights and truthful counts', () => {
+    const obs1 = {
+      ...createMockObs(1, '2024-05-01', '2024-05-01', 'Formica rufa'),
+      geojson: { type: 'Point', coordinates: [14.40000, 50.08000] as [number, number] },
+    };
+    const obs2Highlight = {
+      ...createMockObs(2, '2024-05-01', '2024-05-01', 'Camponotus ligniperda'),
+      geojson: { type: 'Point', coordinates: [14.40005, 50.08002] as [number, number] },
+    };
+    const obs3 = {
+      ...createMockObs(3, '2024-05-01', '2024-05-01', 'Lasius niger'),
+      geojson: { type: 'Point', coordinates: [14.40008, 50.08003] as [number, number] },
+    };
+    const obsFar = {
+      ...createMockObs(4, '2024-05-02', '2024-05-02', 'Apis mellifera'),
+      geojson: { type: 'Point', coordinates: [14.45000, 50.08000] as [number, number] },
+    };
+
+    const tlDefault = buildTimeline([obs1, obs2Highlight, obs3, obsFar], {
+      selectedHighlightIds: new Set([2]),
+    });
+    expect(tlDefault.events).toHaveLength(4);
+    expect(tlDefault.events[0].combinedCount).toBeUndefined();
+
+    const tlCombined = buildTimeline([obs1, obs2Highlight, obs3, obsFar], {
+      selectedHighlightIds: new Set([2]),
+      combineOverlappingPoints: true,
+      sequenceBaseZoom: 14.1,
+    });
+
+    expect(tlCombined.events).toHaveLength(2);
+    expect(tlCombined.events[0].id).toBe(2);
+    expect(tlCombined.events[0].isHighlight).toBe(true);
+    expect(tlCombined.events[0].combinedCount).toBe(3);
+    expect(tlCombined.events[0].combinedObsIds).toEqual([1, 2, 3]);
+    expect(tlCombined.events[0].cumObsCount).toBe(3);
+    expect(tlCombined.events[0].cumSpeciesCount).toBe(3);
+
+    expect(tlCombined.events[1].id).toBe(4);
+    expect(tlCombined.events[1].combinedCount).toBe(1);
+    expect(tlCombined.events[1].cumObsCount).toBe(4);
+    expect(tlCombined.events[1].cumSpeciesCount).toBe(4);
+
+    expect(tlCombined.stats.totalObservations).toBe(4);
+    expect(tlCombined.stats.totalSpecies).toBe(4);
+  });
+
+  it('populates soundTaxonKey on pop and highlight sound cues using orderName or iconicTaxon', () => {
+    const obsBird: InatObservation = {
+      ...createMockObs(10, '2024-05-01', '2024-05-01', 'Turdus merula'),
+      taxon: {
+        id: 201,
+        name: 'Turdus merula',
+        rank: 'species',
+        iconic_taxon_name: 'Aves',
+      },
+    };
+    const obsOrder: InatObservation = {
+      ...createMockObs(11, '2024-05-02', '2024-05-02', 'Hymenoptera'),
+      taxon: {
+        id: 202,
+        name: 'Hymenoptera',
+        rank: 'order',
+        iconic_taxon_name: 'Insecta',
+      },
+    };
+
+    const tl = buildTimeline([obsBird, obsOrder], {
+      selectedHighlightIds: new Set([11]),
+    });
+
+    const popCue = tl.soundCues.find((c) => c.type === 'pop');
+    const hlCue = tl.soundCues.find((c) => c.type === 'highlight');
+
+    expect(popCue?.soundTaxonKey).toBe('aves');
+    expect(hlCue?.soundTaxonKey).toBe('hymenoptera');
+  });
 });
 

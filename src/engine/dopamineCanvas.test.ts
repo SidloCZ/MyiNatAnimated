@@ -1,34 +1,49 @@
 import { describe, it, expect } from 'vitest';
-import { renderDopamineFrame } from './dopamineCanvas';
-import { TimelineData } from '../types/timeline';
+import {
+  renderDopamineFrame,
+  computeSplitLayout,
+  drawSplitPanel,
+} from './dopamineCanvas';
+import { TimelineData, ObsEvent } from '../types/timeline';
 
 interface RecordedTextDraw {
   text: string;
   font: string;
+  fillStyle: string | CanvasGradient | CanvasPattern;
 }
 
 function createMockContext() {
   const textDraws: RecordedTextDraw[] = [];
+  const arcs: { x: number; y: number; r: number }[] = [];
+  const rects: { x: number; y: number; w: number; h: number }[] = [];
   let currentFont = '12px sans-serif';
+  let currentFillStyle: string | CanvasGradient | CanvasPattern = '#000000';
 
   const ctx = {
     save: () => {},
     restore: () => {},
     clearRect: () => {},
-    fillRect: () => {},
+    fillRect: (x: number, y: number, w: number, h: number) => {
+      rects.push({ x, y, w, h });
+    },
+    rect: (x: number, y: number, w: number, h: number) => {
+      rects.push({ x, y, w, h });
+    },
     beginPath: () => {},
     closePath: () => {},
     moveTo: () => {},
     lineTo: () => {},
     quadraticCurveTo: () => {},
-    arc: () => {},
+    arc: (x: number, y: number, r: number) => {
+      arcs.push({ x, y, r });
+    },
     fill: () => {},
     stroke: () => {},
     clip: () => {},
     drawImage: () => {},
     measureText: (text: string) => ({ width: text.length * 7 }),
     fillText: (text: string) => {
-      textDraws.push({ text, font: currentFont });
+      textDraws.push({ text, font: currentFont, fillStyle: currentFillStyle });
     },
     get font() {
       return currentFont;
@@ -36,7 +51,12 @@ function createMockContext() {
     set font(value: string) {
       currentFont = value;
     },
-    fillStyle: '#000000',
+    get fillStyle() {
+      return currentFillStyle;
+    },
+    set fillStyle(value: string | CanvasGradient | CanvasPattern) {
+      currentFillStyle = value;
+    },
     strokeStyle: '#000000',
     lineWidth: 1,
     lineCap: 'butt',
@@ -44,7 +64,7 @@ function createMockContext() {
     globalAlpha: 1,
   } as unknown as CanvasRenderingContext2D;
 
-  return { ctx, textDraws };
+  return { ctx, textDraws, arcs, rects };
 }
 
 function createHighlightTimeline(options: {
@@ -226,5 +246,159 @@ describe('renderDopamineFrame highlight card', () => {
     });
     expect(enMock.textDraws.some((d) => d.text === 'Observation')).toBe(true);
     expect(enMock.textDraws.some((d) => d.text === '30 Jun 2026')).toBe(true);
+  });
+
+  it('suppresses floating highlight card when hideHighlightCard is true and upgrades readability contrast', () => {
+    const tl = createHighlightTimeline({
+      taxonName: 'Camponotus ligniperda',
+      taxonRank: 'species',
+      preferredCommonName: 'Carpenter Ant',
+      observedOn: '2026-06-30',
+    });
+
+    const visibleMock = createMockContext();
+    renderDopamineFrame({
+      ctx: visibleMock.ctx,
+      width: 1280,
+      height: 720,
+      timeline: tl,
+      t: 1.5,
+      project: () => ({ x: 640, y: 360 }),
+      locale: 'en',
+      isExport: true,
+    });
+    const sciDraw = visibleMock.textDraws.find((d) => d.text === 'Camponotus ligniperda');
+    expect(sciDraw?.fillStyle).toBe('#cbd5e1');
+    const hudLabel = visibleMock.textDraws.find((d) => d.text === 'Observations:');
+    expect(hudLabel?.fillStyle).toBe('#cbd5e1');
+    expect(hudLabel?.font.includes('px')).toBe(true);
+
+    const hiddenMock = createMockContext();
+    renderDopamineFrame({
+      ctx: hiddenMock.ctx,
+      width: 1280,
+      height: 720,
+      timeline: tl,
+      t: 1.5,
+      project: () => ({ x: 640, y: 360 }),
+      locale: 'en',
+      hideHighlightCard: true,
+    });
+    expect(hiddenMock.textDraws.some((d) => d.text === 'Camponotus ligniperda')).toBe(false);
+  });
+
+  it('draws count pill and radius boost for combined overlapping points', () => {
+    const tl = createHighlightTimeline({});
+    tl.events[0].isHighlight = false;
+    tl.events[0].combinedCount = 4;
+
+    const singleTl = createHighlightTimeline({});
+    singleTl.events[0].isHighlight = false;
+
+    const combinedMock = createMockContext();
+    renderDopamineFrame({
+      ctx: combinedMock.ctx,
+      width: 1280,
+      height: 720,
+      timeline: tl,
+      t: 2.0,
+      project: () => ({ x: 500, y: 300 }),
+    });
+
+    const singleMock = createMockContext();
+    renderDopamineFrame({
+      ctx: singleMock.ctx,
+      width: 1280,
+      height: 720,
+      timeline: singleTl,
+      t: 2.0,
+      project: () => ({ x: 500, y: 300 }),
+    });
+
+    expect(combinedMock.textDraws.some((d) => d.text === '\u00D74')).toBe(true);
+    expect(combinedMock.arcs[0].r).toBeGreaterThan(singleMock.arcs[0].r);
+  });
+});
+
+describe('split-screen canvas layout & drawSplitPanel', () => {
+  it('computes horizontal split for 16:9 and 1:1 and vertical split for 9:16', () => {
+    const g169 = computeSplitLayout(1280, 720, '16:9');
+    expect(g169.direction).toBe('horizontal');
+    expect(g169.photoRect).toEqual({ x: 0, y: 0, w: Math.round(1280 * 0.42), h: 720 });
+    expect(g169.mapRect.x).toBe(g169.photoRect.w);
+    expect(g169.photoRect.w + g169.mapRect.w).toBe(1280);
+
+    const g11 = computeSplitLayout(720, 720, '1:1');
+    expect(g11.direction).toBe('horizontal');
+    expect(g11.photoRect).toEqual({ x: 0, y: 0, w: Math.round(720 * 0.45), h: 720 });
+    expect(g11.photoRect.w + g11.mapRect.w).toBe(720);
+
+    const g916 = computeSplitLayout(540, 960, '9:16');
+    expect(g916.direction).toBe('vertical');
+    expect(g916.photoRect).toEqual({ x: 0, y: 0, w: 540, h: Math.round(960 * 0.42) });
+    expect(g916.mapRect.y).toBe(g916.photoRect.h);
+    expect(g916.photoRect.h + g916.mapRect.h).toBe(960);
+  });
+
+  it('draws waiting state when event is null and binomial italics when event is present', () => {
+    const waitMock = createMockContext();
+    drawSplitPanel(
+      waitMock.ctx,
+      { x: 0, y: 0, w: 538, h: 720 },
+      null,
+      null,
+      undefined,
+      'en',
+      '16:9'
+    );
+    expect(waitMock.textDraws.some((d) => d.text === 'Waiting for first highlight')).toBe(true);
+
+    const ev: ObsEvent = {
+      id: 77,
+      t: 2.0,
+      coordinates: [14.4, 50.08],
+      iconicTaxon: 'Insecta',
+      color: '#ef4444',
+      favesCount: 3,
+      commentsCount: 1,
+      isHighlight: true,
+      dateStr: '2026-06-30',
+      observation: {
+        id: 77,
+        uuid: 'uuid-77',
+        observed_on: '2026-06-30',
+        created_at: '2026-06-30T12:00:00Z',
+        geojson: { type: 'Point', coordinates: [14.4, 50.08] },
+        faves_count: 3,
+        comments_count: 1,
+        identifications_count: 1,
+        quality_grade: 'research',
+        place_guess: 'Prague, CZ',
+        photos: [],
+        taxon: {
+          id: 777,
+          name: 'Lasius niger',
+          rank: 'species',
+          iconic_taxon_name: 'Insecta',
+          preferred_common_name: 'Black Garden Ant',
+        },
+      },
+    };
+
+    const panelMock = createMockContext();
+    drawSplitPanel(
+      panelMock.ctx,
+      { x: 0, y: 0, w: 538, h: 720 },
+      ev,
+      null,
+      undefined,
+      'cs',
+      '16:9'
+    );
+    expect(panelMock.textDraws.some((d) => d.text === 'Black Garden Ant')).toBe(true);
+    const sciDraw = panelMock.textDraws.find((d) => d.text === 'Lasius niger');
+    expect(sciDraw?.font.startsWith('italic ')).toBe(true);
+    expect(panelMock.textDraws.some((d) => d.text === '30.\u00A06.\u00A02026')).toBe(true);
+    expect(panelMock.textDraws.some((d) => d.text === 'Prague, CZ')).toBe(true);
   });
 });

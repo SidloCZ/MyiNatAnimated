@@ -14,6 +14,10 @@ import {
   NON_SEQUENCE_ZOOM,
 } from './cameraDirector';
 import { filterIsolatedObservations } from '../services/spatialFilter';
+import {
+  combineOverlappingObservations,
+  CombinedObservationGroup,
+} from './overlapCombiner';
 
 export interface TimelineBuilderOptions {
   targetDurationSeconds?: number;
@@ -29,6 +33,7 @@ export interface TimelineBuilderOptions {
   sequenceMaxSpanKm?: number;
   viewportWidth?: number;
   viewportHeight?: number;
+  combineOverlappingPoints?: boolean;
 }
 
 // Pentatonic scale frequencies in Hz (C major pentatonic across 3 octaves)
@@ -120,6 +125,7 @@ export function buildTimeline(
     sequenceMaxSpanKm = SEQUENCE_MAX_SPAN_KM,
     viewportWidth = 1280,
     viewportHeight = 720,
+    combineOverlappingPoints = false,
   } = options;
 
   const effectiveObservations = filterIsolated
@@ -165,15 +171,36 @@ export function buildTimeline(
     totalComments += obs.comments_count || 0;
   }
 
+  const portraitOffset = computePortraitZoomOffset(viewportWidth, viewportHeight);
+  const effectiveBaseSeqZoom = sequenceBaseZoom + portraitOffset;
+  const effectiveNonSeqZoom = NON_SEQUENCE_ZOOM + portraitOffset;
+
+  const groups: CombinedObservationGroup[] = combineOverlappingPoints
+    ? combineOverlappingObservations(
+        parsed.map((p) => p.obs),
+        {
+          sequenceBaseZoom,
+          viewportWidth,
+          viewportHeight,
+          selectedHighlightIds,
+        }
+      )
+    : parsed.map((p) => ({
+        representative: p.obs,
+        allObservations: [p.obs],
+        combinedCount: 1,
+        combinedObsIds: [p.obs.id],
+      }));
+
   // 2. Determine intra-cluster point step and flight lead time
-  const highlightCount = parsed.filter((p) => selectedHighlightIds.has(p.obs.id)).length;
+  const highlightCount = groups.filter((g) => selectedHighlightIds.has(g.representative.id)).length;
   let actualStep: number;
   if (typeof pointsPerSecond === 'number' && pointsPerSecond > 0) {
     actualStep = 1 / Math.max(0.5, pointsPerSecond);
   } else if (typeof targetDurationSeconds === 'number') {
     const highlightBudget = highlightCount * highlightPauseSeconds;
     const normalBudget = Math.max(8, targetDurationSeconds - highlightBudget);
-    const stepSec = normalBudget / Math.max(1, parsed.length);
+    const stepSec = normalBudget / Math.max(1, groups.length);
     actualStep = Math.min(0.65, Math.max(0.08, stepSec));
   } else {
     const auto = computeAutoPacing(effectiveObservations, highlightCount, sequenceType);
@@ -193,9 +220,9 @@ export function buildTimeline(
   let lastAnyIconTime = -1;
 
   const seqMeta = assignSequenceIds(
-    parsed.map((p) => ({
-      obs: p.obs,
-      coordinates: p.obs.geojson?.coordinates || [15.47, 49.81],
+    groups.map((g) => ({
+      obs: g.representative,
+      coordinates: g.representative.geojson?.coordinates || [15.47, 49.81],
     })),
     sequenceType,
     sequenceMaxSpanKm,
@@ -203,21 +230,18 @@ export function buildTimeline(
     6.5
   );
 
-  const portraitOffset = computePortraitZoomOffset(viewportWidth, viewportHeight);
-  const effectiveBaseSeqZoom = sequenceBaseZoom + portraitOffset;
-  const effectiveNonSeqZoom = NON_SEQUENCE_ZOOM + portraitOffset;
-
-  for (let i = 0; i < parsed.length; i++) {
-    const { obs } = parsed[i];
-    const prev = i > 0 ? parsed[i - 1] : null;
+  for (let i = 0; i < groups.length; i++) {
+    const group = groups[i];
+    const obs = group.representative;
+    const prev = i > 0 ? groups[i - 1].representative : null;
 
     const isHighlight = selectedHighlightIds.has(obs.id);
     const coords: [number, number] = obs.geojson?.coordinates || [15.47, 49.81];
     const visuals = getTaxonVisuals(obs.taxon?.iconic_taxon_name, obs.taxon);
 
     // Allocate smooth flight time (>= 6.5 km), zoom-scaled local pan, or sequence reset pause
-    if (prev && prev.obs.geojson?.coordinates) {
-      const dist = calculateDistanceKm(prev.obs.geojson.coordinates, coords);
+    if (prev && prev.geojson?.coordinates) {
+      const dist = calculateDistanceKm(prev.geojson.coordinates, coords);
       const prevIsSeq = seqMeta[i - 1].seqLength >= 2;
       const currIsSeq = seqMeta[i].seqLength >= 2;
       const seqEndpointCount = (prevIsSeq ? 1 : 0) + (currIsSeq ? 1 : 0);
@@ -264,9 +288,9 @@ export function buildTimeline(
     const eventTime = currentAnimTime;
 
     // Determine if flying SVG icon should appear (about 2/3 fewer to prevent spam)
-    const taxonKey = (
-      obs.taxon?.rank === 'order' ? obs.taxon.name : obs.taxon?.iconic_taxon_name || 'unknown'
-    ).toLowerCase();
+    const iconicTaxon = obs.taxon?.iconic_taxon_name || 'unknown';
+    const orderName = obs.taxon?.rank === 'order' ? obs.taxon.name : undefined;
+    const taxonKey = (orderName || iconicTaxon).toLowerCase();
     const count = (countSinceLastFlown[taxonKey] || 0) + 1;
     countSinceLastFlown[taxonKey] = count;
 
@@ -288,19 +312,28 @@ export function buildTimeline(
       lastAnyIconTime = eventTime;
     }
 
-    events.push({
+    const ev: ObsEvent = {
       id: obs.id,
       t: eventTime,
       observation: obs,
       coordinates: coords,
-      iconicTaxon: obs.taxon?.iconic_taxon_name || 'unknown',
-      orderName: obs.taxon?.rank === 'order' ? obs.taxon.name : undefined,
+      iconicTaxon,
+      orderName,
       color: visuals.color,
       favesCount: obs.faves_count || 0,
       commentsCount: obs.comments_count || 0,
       isHighlight,
       shouldFlyIcon,
-    });
+      ...(combineOverlappingPoints
+        ? {
+            combinedCount: group.combinedCount,
+            combinedObsIds: group.combinedObsIds,
+          }
+        : {}),
+    };
+    events.push(ev);
+
+    const soundTaxonKey = ev.orderName?.toLowerCase() || ev.iconicTaxon.toLowerCase();
 
     // Sound cues
     if (isHighlight) {
@@ -308,6 +341,7 @@ export function buildTimeline(
         t: eventTime,
         type: 'highlight',
         gain: 0.6,
+        soundTaxonKey,
       });
       currentAnimTime += highlightPauseSeconds;
     } else {
@@ -318,6 +352,7 @@ export function buildTimeline(
           type: 'pop',
           pitchFrequency: PENTATONIC_SCALE[pitchIndex],
           gain: 0.35,
+          soundTaxonKey,
         });
         lastSoundTime = eventTime;
       }
@@ -348,12 +383,17 @@ export function buildTimeline(
 
   // 3. Precompute cumulative counts and date for O(log N) live playback querying
   const seenSpecies = new Set<string>();
+  let cumObsCount = 0;
   for (let i = 0; i < events.length; i++) {
     const ev = events[i];
-    if (ev.observation.taxon?.name) {
-      seenSpecies.add(ev.observation.taxon.name);
+    const group = groups[i];
+    cumObsCount += group.combinedCount;
+    for (const underlyingObs of group.allObservations) {
+      if (underlyingObs.taxon?.name) {
+        seenSpecies.add(underlyingObs.taxon.name);
+      }
     }
-    ev.cumObsCount = i + 1;
+    ev.cumObsCount = cumObsCount;
     ev.cumSpeciesCount = seenSpecies.size;
     ev.dateStr =
       ev.observation.observed_on ||

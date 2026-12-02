@@ -1,20 +1,31 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { Bug, MapPin } from 'lucide-react';
-import { InatObservation, HighlightItem } from './types/inat';
+import { InatObservation, HighlightItem, SearchFilters } from './types/inat';
 import { TimelineData } from './types/timeline';
 import { PreloadedSprites, preloadSprites } from './engine/spriteAtlas';
 import { pickSuggestedHighlights, getRecommendedHighlightCounts } from './services/highlightScorer';
 import { buildTimeline, computeAutoPacing } from './engine/timelineBuilder';
 import { getTaxonVisuals } from './assets/icons/taxaIcons';
-import { isObservationObscured, getObservationPhotoUrl } from './services/inatApi';
+import {
+  FetchOptions,
+  fetchObservationsPaginated,
+  isObservationObscured,
+  getObservationPhotoUrl,
+} from './services/inatApi';
 import { findIsolatedObservationIds, filterIsolatedObservations } from './services/spatialFilter';
-import { SearchForm } from './components/SearchForm';
+import { SearchForm, SearchLoadedMeta } from './components/SearchForm';
 import { HighlightPicker } from './components/HighlightPicker';
 import { PrepareProgress } from './components/PrepareProgress';
 import { Player } from './components/Player';
 import { AppLogo } from './components/AppLogo';
 import { Language, detectDefaultLanguage, translations } from './i18n/translations';
 import { getFeedbackIssueUrl } from './services/feedback';
+import {
+  AppUrlParams,
+  parseAppUrlParams,
+  syncUrlParams,
+  buildShareUrl,
+} from './utils/urlParams';
 
 type AppStep = 'search' | 'highlights' | 'preparing' | 'player';
 
@@ -22,11 +33,16 @@ export function App() {
   const [language, setLanguage] = useState<Language>(() => detectDefaultLanguage());
   const t = translations[language];
 
+  const initialUrlParams = useMemo<AppUrlParams>(
+    () => parseAppUrlParams(typeof window !== 'undefined' ? window.location.search : ''),
+    []
+  );
+
   const handleLanguageChange = (newLang: Language) => {
     setLanguage(newLang);
     try {
       localStorage.setItem('myinat_language', newLang);
-    } catch (_) {
+    } catch {
       // Ignore local storage error
     }
   };
@@ -37,13 +53,33 @@ export function App() {
   }, [language]);
 
   const [step, setStep] = useState<AppStep>('search');
-  const [username, setUsername] = useState('');
+  const [username, setUsername] = useState(() => initialUrlParams.username ?? '');
+  const [hydratedFilters, setHydratedFilters] = useState<SearchFilters | null>(null);
+  const hasTriggeredInitialAutoloadRef = useRef<boolean>(false);
+
   const [observations, setObservations] = useState<InatObservation[]>([]);
   const [suggestedHighlights, setSuggestedHighlights] = useState<HighlightItem[]>([]);
   const [selectedHighlightIds, setSelectedHighlightIds] = useState<Set<number>>(new Set());
-  const [sequenceType, setSequenceType] = useState<'observed' | 'created'>('observed');
-  const [filterObscured, setFilterObscured] = useState<boolean>(true);
-  const [filterIsolated, setFilterIsolated] = useState<boolean>(false);
+  const [sequenceType, setSequenceType] = useState<'observed' | 'created'>(
+    () => initialUrlParams.sequenceType ?? 'observed'
+  );
+  const [filterObscured, setFilterObscured] = useState<boolean>(
+    () => initialUrlParams.filterObscured ?? true
+  );
+  const [filterIsolated, setFilterIsolated] = useState<boolean>(
+    () => initialUrlParams.filterIsolated ?? false
+  );
+
+  // Pagination state
+  const [activeQuery, setActiveQuery] = useState<FetchOptions | null>(null);
+  const [datasetMeta, setDatasetMeta] = useState<{
+    taxonName?: string;
+    placeName?: string;
+  }>({});
+  const [lastLoadedId, setLastLoadedId] = useState<number>(0);
+  const [totalAvailableCount, setTotalAvailableCount] = useState<number>(0);
+  const [hasMoreObservations, setHasMoreObservations] = useState<boolean>(false);
+  const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
 
   // Preparation state
   const [prepareStatus, setPrepareStatus] = useState('');
@@ -54,6 +90,56 @@ export function App() {
   const [sprites, setSprites] = useState<PreloadedSprites | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
+  // Sync URL query params only after SearchForm completes async URL hydration
+  useEffect(() => {
+    if (!hydratedFilters) return;
+    syncUrlParams({
+      username: hydratedFilters.username,
+      taxonId: hydratedFilters.taxon?.id,
+      placeId: hydratedFilters.place?.id,
+      d1: hydratedFilters.d1 || undefined,
+      d2: hydratedFilters.d2 || undefined,
+      isAllRange: hydratedFilters.isAllRange,
+      sequenceType,
+      filterObscured,
+      filterIsolated,
+    });
+  }, [hydratedFilters, sequenceType, filterObscured, filterIsolated]);
+
+  const shareUrl = useMemo(() => {
+    const filterFields: AppUrlParams = hydratedFilters
+      ? {
+          username: hydratedFilters.username,
+          taxonId: hydratedFilters.taxon?.id,
+          placeId: hydratedFilters.place?.id,
+          d1: hydratedFilters.d1 || undefined,
+          d2: hydratedFilters.d2 || undefined,
+          isAllRange: hydratedFilters.isAllRange,
+        }
+      : {
+          username: initialUrlParams.username,
+          taxonId: initialUrlParams.taxonId,
+          placeId: initialUrlParams.placeId,
+          d1: initialUrlParams.d1,
+          d2: initialUrlParams.d2,
+          isAllRange: initialUrlParams.isAllRange,
+        };
+    return buildShareUrl({
+      ...filterFields,
+      sequenceType,
+      filterObscured,
+      filterIsolated,
+    });
+  }, [hydratedFilters, initialUrlParams, sequenceType, filterObscured, filterIsolated]);
+
+  const handleFiltersChange = useCallback((filters: SearchFilters) => {
+    setHydratedFilters(filters);
+  }, []);
+
+  const handleAutoloadTriggered = useCallback(() => {
+    hasTriggeredInitialAutoloadRef.current = true;
+  }, []);
+
   // Helper to resolve active observation pool given filters and sequence
   const getFilteredPool = (
     obsList: InatObservation[],
@@ -63,7 +149,7 @@ export function App() {
   ) => {
     let pool = obsList;
     if (filterObs) {
-      const nonObscured = pool.filter(obs => !isObservationObscured(obs));
+      const nonObscured = pool.filter((obs) => !isObservationObscured(obs));
       if (nonObscured.length > 0) pool = nonObscured;
     }
     if (filterIso) {
@@ -83,7 +169,7 @@ export function App() {
   }, [observations]);
 
   const isolatedCount = useMemo(() => {
-    const base = filterObscured ? observations.filter(o => !isObservationObscured(o)) : observations;
+    const base = filterObscured ? observations.filter((o) => !isObservationObscured(o)) : observations;
     return findIsolatedObservationIds(base, { sequenceType }).size;
   }, [observations, filterObscured, sequenceType]);
 
@@ -92,8 +178,8 @@ export function App() {
     const highlights = pickSuggestedHighlights(pool, maxPoolSize);
     setSuggestedHighlights(highlights);
 
-    const activeIds = new Set(pool.map(o => o.id));
-    setSelectedHighlightIds(prev => {
+    const activeIds = new Set(pool.map((o) => o.id));
+    setSelectedHighlightIds((prev) => {
       const next = new Set<number>();
       for (const id of prev) {
         if (activeIds.has(id)) next.add(id);
@@ -104,16 +190,30 @@ export function App() {
           if (diffScore !== 0) return diffScore;
           return (b.observation.faves_count || 0) - (a.observation.faves_count || 0);
         });
-        topByScore.slice(0, recommendedCount).forEach(h => next.add(h.observation.id));
+        topByScore.slice(0, recommendedCount).forEach((h) => next.add(h.observation.id));
       }
       return next;
     });
   };
 
   // Step 1: Data loaded from API or Demo
-  const handleDataLoaded = (loadedObs: InatObservation[], user: string) => {
+  const handleDataLoaded = (
+    loadedObs: InatObservation[],
+    user: string,
+    meta?: SearchLoadedMeta
+  ) => {
+    hasTriggeredInitialAutoloadRef.current = true;
     setUsername(user);
     setObservations(loadedObs);
+    setActiveQuery(meta?.activeQuery ?? null);
+    setDatasetMeta({
+      taxonName: meta?.taxon?.name ?? hydratedFilters?.taxon?.name,
+      placeName: meta?.place?.name ?? hydratedFilters?.place?.name,
+    });
+    setLastLoadedId(meta?.lastId ?? 0);
+    setTotalAvailableCount(meta?.totalAvailable ?? loadedObs.length);
+    setHasMoreObservations(meta?.hasMore ?? false);
+    setIsLoadingMore(false);
 
     const pool = getFilteredPool(loadedObs, filterObscured, filterIsolated, sequenceType);
     const { recommendedCount, maxPoolSize } = getRecommendedHighlightCounts(pool.length);
@@ -128,10 +228,56 @@ export function App() {
       if (diffFaves !== 0) return diffFaves;
       return (b.observation.comments_count || 0) - (a.observation.comments_count || 0);
     });
-    const defaultIds = new Set(topByScore.slice(0, recommendedCount).map(h => h.observation.id));
+    const defaultIds = new Set(topByScore.slice(0, recommendedCount).map((h) => h.observation.id));
     setSelectedHighlightIds(defaultIds);
 
     setStep('highlights');
+  };
+
+  // Load next batch of 1,000 observations without resetting selectedHighlightIds
+  const handleLoadMore = async () => {
+    if (!activeQuery || !hasMoreObservations || isLoadingMore) return;
+    setIsLoadingMore(true);
+
+    try {
+      const result = await fetchObservationsPaginated({
+        ...activeQuery,
+        startAfterId: lastLoadedId,
+        maxObservations: 1000,
+        useCache: false,
+      });
+
+      const mergedMap = new Map<number, InatObservation>();
+      for (const obs of observations) {
+        mergedMap.set(obs.id, obs);
+      }
+      for (const obs of result.observations) {
+        mergedMap.set(obs.id, obs);
+      }
+
+      const merged = Array.from(mergedMap.values()).sort((a, b) => {
+        const timeA = new Date(a.time_observed_at || a.observed_on || a.created_at).getTime();
+        const timeB = new Date(b.time_observed_at || b.observed_on || b.created_at).getTime();
+        return timeA - timeB;
+      });
+
+      const nextTotalAvailable = Math.max(totalAvailableCount, result.totalAvailable);
+      const nextHasMore =
+        result.hasMore && result.observations.length > 0 && merged.length < nextTotalAvailable;
+
+      setObservations(merged);
+      setLastLoadedId(Math.max(lastLoadedId, result.lastId));
+      setTotalAvailableCount(nextTotalAvailable);
+      setHasMoreObservations(nextHasMore);
+
+      const nextPool = getFilteredPool(merged, filterObscured, filterIsolated, sequenceType);
+      const { maxPoolSize } = getRecommendedHighlightCounts(nextPool.length);
+      setSuggestedHighlights(pickSuggestedHighlights(nextPool, maxPoolSize));
+    } catch {
+      // Keep existing observations intact if incremental fetch fails
+    } finally {
+      setIsLoadingMore(false);
+    }
   };
 
   // Toggle filtering obscured observations
@@ -159,7 +305,7 @@ export function App() {
 
   // Step 2: Toggle highlights in/out
   const handleToggleHighlight = (id: number) => {
-    setSelectedHighlightIds(prev => {
+    setSelectedHighlightIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) {
         next.delete(id);
@@ -185,7 +331,7 @@ export function App() {
     setPrepareStatus(t.prepareCameraTimeline);
 
     // Slight delay so UI renders the progress card
-    await new Promise(r => setTimeout(r, 60));
+    await new Promise((r) => setTimeout(r, 60));
 
     // 1. Build initial timeline with smart Auto pacing preset
     const highlightCount = activeObservations.filter((o) => selectedHighlightIds.has(o.id)).length;
@@ -206,7 +352,7 @@ export function App() {
     setPreparePercent(30);
     setPrepareStatus(t.prepareSprites);
 
-    await new Promise(r => setTimeout(r, 60));
+    await new Promise((r) => setTimeout(r, 60));
 
     // 2. Gather unique taxa visuals and photos to preload
     const visualsList = [
@@ -234,8 +380,8 @@ export function App() {
     ];
 
     const photosToLoad = tl.events
-      .filter(ev => ev.isHighlight)
-      .map(ev => ({
+      .filter((ev) => ev.isHighlight)
+      .map((ev) => ({
         id: ev.id,
         url: getObservationPhotoUrl(ev.observation, 'medium'),
       }))
@@ -250,9 +396,32 @@ export function App() {
     setPreparePercent(100);
     setPrepareStatus(t.prepareDone);
 
-    await new Promise(r => setTimeout(r, 120));
+    await new Promise((r) => setTimeout(r, 120));
     setStep('player');
   };
+
+  const datasetLabel = useMemo(() => {
+    if (username.trim()) return undefined;
+    const parts: string[] = [];
+    if (datasetMeta.taxonName) parts.push(datasetMeta.taxonName);
+    if (datasetMeta.placeName) parts.push(datasetMeta.placeName);
+    return parts.length > 0 ? parts.join(' · ') : t.allObservationsLabel;
+  }, [username, datasetMeta, t.allObservationsLabel]);
+
+  const datasetSlug = useMemo(() => {
+    if (username.trim()) return undefined;
+    const toSlug = (raw: string) =>
+      raw
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+    const parts = [
+      datasetMeta.taxonName ? toSlug(datasetMeta.taxonName) : '',
+      datasetMeta.placeName ? toSlug(datasetMeta.placeName) : '',
+    ].filter(Boolean);
+    return parts.length > 0 ? parts.join('_') : 'filtered';
+  }, [username, datasetMeta]);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
@@ -272,9 +441,7 @@ export function App() {
           </button>
 
           <div className="flex items-center gap-4">
-            <div className="text-xs text-slate-400 hidden sm:block">
-              {t.appSubtitle}
-            </div>
+            <div className="text-xs text-slate-300 hidden sm:block">{t.appSubtitle}</div>
 
             {/* Language Switcher CZ / EN */}
             <div
@@ -285,10 +452,11 @@ export function App() {
               <button
                 type="button"
                 onClick={() => handleLanguageChange('cs')}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${language === 'cs'
-                  ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-                  }`}
+                className={`px-2.5 py-1 rounded font-medium transition-colors cursor-pointer ${
+                  language === 'cs'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-slate-300 hover:text-white'
+                }`}
                 title="Čeština"
               >
                 CZ
@@ -296,10 +464,11 @@ export function App() {
               <button
                 type="button"
                 onClick={() => handleLanguageChange('en')}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${language === 'en'
-                  ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-                  }`}
+                className={`px-2.5 py-1 rounded font-medium transition-colors cursor-pointer ${
+                  language === 'en'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-slate-300 hover:text-white'
+                }`}
                 title="English"
               >
                 EN
@@ -310,13 +479,26 @@ export function App() {
       </header>
 
       {/* Main Container */}
-      <main className={`flex-1 max-w-6xl w-full mx-auto flex flex-col justify-center ${step === 'highlights' ? 'p-1.5 sm:p-3' : 'p-4 sm:p-6'}`}>
+      <main
+        className={`flex-1 max-w-6xl w-full mx-auto flex flex-col justify-center ${
+          step === 'highlights' ? 'p-1.5 sm:p-3' : 'p-4 sm:p-6'
+        }`}
+      >
         {step === 'search' && (
           <SearchForm
             locale={language}
             onDataLoaded={handleDataLoaded}
             isLoading={isLoading}
             setIsLoading={setIsLoading}
+            initialUrlParams={
+              hasTriggeredInitialAutoloadRef.current
+                ? { ...initialUrlParams, autoload: false }
+                : initialUrlParams
+            }
+            initialFilters={hydratedFilters ?? undefined}
+            onFiltersChange={handleFiltersChange}
+            shareUrl={shareUrl}
+            onAutoloadTriggered={handleAutoloadTriggered}
           />
         )}
 
@@ -340,6 +522,9 @@ export function App() {
             onClearSelection={handleClearSelection}
             onProceed={handleStartPreparation}
             onBack={() => setStep('search')}
+            hasMoreObservations={hasMoreObservations}
+            isLoadingMore={isLoadingMore}
+            onLoadMore={handleLoadMore}
           />
         )}
 
@@ -359,7 +544,9 @@ export function App() {
             selectedHighlightIds={selectedHighlightIds}
             sequenceType={sequenceType}
             sprites={sprites}
-            username={username}
+            username={username || ''}
+            datasetLabel={datasetLabel}
+            datasetSlug={datasetSlug}
             onBack={() => setStep('highlights')}
           />
         )}
@@ -367,7 +554,7 @@ export function App() {
 
       {/* Footer – zobrazuje se na úvodní vyhledávací obrazovce */}
       {step === 'search' && (
-        <footer className="border-t border-slate-900/90 py-3 px-4 sm:px-6 text-[11px] text-slate-500">
+        <footer className="border-t border-slate-900/90 py-3 px-4 sm:px-6 text-xs text-slate-400">
           <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-2.5">
             {/* Vlevo: Odkud jsou mapy */}
             <div className="flex items-center gap-1.5 shrink-0">
@@ -377,7 +564,7 @@ export function App() {
                 href="https://openfreemap.org"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-slate-400 hover:text-emerald-400 hover:underline transition font-medium"
+                className="text-slate-300 hover:text-emerald-400 hover:underline transition font-medium"
               >
                 OpenFreeMap
               </a>
@@ -386,7 +573,7 @@ export function App() {
                 href="https://www.openstreetmap.org/copyright"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-slate-400 hover:text-emerald-400 hover:underline transition"
+                className="text-slate-300 hover:text-emerald-400 hover:underline transition"
               >
                 ©&nbsp;OpenStreetMap
               </a>
@@ -402,7 +589,7 @@ export function App() {
                   href="https://github.com/SidloCZ"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-slate-400 hover:text-emerald-400 hover:underline transition font-medium"
+                  className="text-slate-300 hover:text-emerald-400 hover:underline transition font-medium"
                 >
                   SidloCZ
                 </a>
@@ -415,7 +602,7 @@ export function App() {
                 href={getFeedbackIssueUrl(language)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center gap-1.5 text-slate-400 hover:text-emerald-400 hover:underline transition cursor-pointer font-medium"
+                className="flex items-center gap-1.5 text-slate-300 hover:text-emerald-400 hover:underline transition cursor-pointer font-medium"
                 title={t.reportFeedbackTitle}
               >
                 <Bug className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -430,4 +617,3 @@ export function App() {
 }
 
 export default App;
-

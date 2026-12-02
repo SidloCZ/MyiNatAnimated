@@ -194,9 +194,13 @@ describe('cameraDirector', () => {
   });
 
   it('progressively scales flight duration and zoomout dip based on distance', () => {
-    // 1. Under 6.5 km: no flight needed (handled seamlessly by continuous local glide)
+    // 1. Under 6.5 km (arcFlyDistanceKm = 6.5): no flight needed (handled seamlessly by continuous local glide)
     expect(calculateFlightDuration(5.0)).toBe(0);
     expect(calculateProgressiveZoomDip(5.0, 14)).toBe(0);
+    expect(calculateFlightDuration(6.49)).toBe(0);
+    expect(calculateProgressiveZoomDip(6.49, 14)).toBe(0);
+    expect(calculateFlightDuration(6.5)).toBeGreaterThanOrEqual(2.1);
+    expect(calculateProgressiveZoomDip(6.5, 14)).toBeGreaterThanOrEqual(0.4);
 
     // 2. Regional transfer (6.5-40 km, e.g. 14.7 km Olomouc -> Hlubocky): calm flight (2.1 - 2.9s) & gentle dip (< 0.75)
     const dur14 = calculateFlightDuration(14.7);
@@ -386,6 +390,27 @@ describe('cameraDirector', () => {
     expect(groups[6].seqId).toBe(groups[7].seqId);
     expect(groups[8].seqId).not.toBe(groups[7].seqId);
     expect(groups[8].timeContinuousFromPrev).toBe(true);
+
+    // Default arcFlyDistanceKm = 6.5 km splits consecutive steps >= 6.5 km even with wide maxSpanKm
+    const arcA = makeObs(10, 14.40, 50.08, 4);
+    arcA.time_observed_at = '2026-06-05T10:00:00Z';
+    const arcB = makeObs(11, 14.488, 50.08, 4); // ~6.29 km east (< 6.5 km)
+    arcB.time_observed_at = '2026-06-05T10:20:00Z';
+    const arcC = makeObs(12, 14.583, 50.08, 4); // ~6.79 km east (>= 6.5 km)
+    arcC.time_observed_at = '2026-06-05T10:40:00Z';
+    expect(calculateDistanceKm(arcA.geojson!.coordinates, arcB.geojson!.coordinates)).toBeLessThan(6.5);
+    expect(calculateDistanceKm(arcB.geojson!.coordinates, arcC.geojson!.coordinates)).toBeGreaterThanOrEqual(6.5);
+    const arcGroups = assignSequenceIds(
+      [
+        { obs: arcA, coordinates: arcA.geojson!.coordinates },
+        { obs: arcB, coordinates: arcB.geojson!.coordinates },
+        { obs: arcC, coordinates: arcC.geojson!.coordinates },
+      ],
+      'observed',
+      15.0
+    );
+    expect(arcGroups[1].seqId).toBe(arcGroups[0].seqId);
+    expect(arcGroups[2].seqId).not.toBe(arcGroups[1].seqId);
   });
 
   it('pauses briefly and resets zoom smoothly when a new multi-day sequence starts at the same reserve', () => {

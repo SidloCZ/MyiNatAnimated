@@ -71,3 +71,37 @@ export interface HighlightItem {
   isCustomSelected?: boolean;
 }
 
+export interface InatTaxonAutocompleteResult {
+  id: number;
+  name: string;
+  rank: string;
+  rank_level?: number;
+  preferred_common_name?: string;
+  matched_term?: string;
+  iconic_taxon_name?: string;
+  observations_count?: number;
+  default_photo?: {
+    id: number;
+    square_url?: string;
+    medium_url?: string;
+    url?: string;
+  };
+}
+
+export interface InatPlaceAutocompleteResult {
+  id: number;
+  name: string;
+  display_name: string;
+  place_type_name?: string;
+  bbox_area?: number;
+}
+
+export interface SearchFilters {
+  username: string;
+  taxon: InatTaxonAutocompleteResult | null;
+  place: InatPlaceAutocompleteResult | null;
+  d1: string; // 'YYYY-MM-DD' or ''
+  d2: string; // 'YYYY-MM-DD' or ''
+  isAllRange: boolean;
+}
+

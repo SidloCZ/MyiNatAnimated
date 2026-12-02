@@ -45,5 +45,49 @@ describe('spriteAtlas photo loading', () => {
     expect(sprites.photos.size).toBe(0);
     expect(progressVal).toBe(1);
   });
+
+  it('caps preloadSprites concurrent photo loads to at most 8 simultaneous requests', async () => {
+    const originalImage = globalThis.Image;
+    let activeLoads = 0;
+    let maxActiveLoads = 0;
+
+    try {
+      // @ts-expect-error Mocking Image constructor for concurrency check
+      globalThis.Image = class {
+        crossOrigin = '';
+        src = '';
+        naturalWidth = 200;
+        naturalHeight = 200;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+
+        constructor() {
+          activeLoads++;
+          maxActiveLoads = Math.max(maxActiveLoads, activeLoads);
+          setTimeout(() => {
+            activeLoads--;
+            if (this.onload) this.onload();
+          }, 12);
+        }
+      };
+
+      const photoUrls = Array.from({ length: 20 }, (_, i) => ({
+        id: i + 1,
+        url: `https://static.inaturalist.org/photos/${i + 1}/medium.jpg`,
+      }));
+
+      let finalProgress = 0;
+      const sprites = await preloadSprites([], photoUrls, (p) => {
+        finalProgress = p;
+      });
+
+      expect(sprites.photos.size).toBe(20);
+      expect(finalProgress).toBe(1);
+      expect(maxActiveLoads).toBeGreaterThan(1);
+      expect(maxActiveLoads).toBeLessThanOrEqual(8);
+    } finally {
+      globalThis.Image = originalImage;
+    }
+  });
 });
 

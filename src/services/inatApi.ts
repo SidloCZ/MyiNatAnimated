@@ -1,9 +1,72 @@
-import { InatApiResponse, InatObservation } from '../types/inat';
+import {
+  InatApiResponse,
+  InatObservation,
+  InatPlaceAutocompleteResult,
+  InatTaxonAutocompleteResult,
+} from '../types/inat';
 import { globalInatQueue } from './requestQueue';
 import { getCachedObservations, setCachedObservations } from './cache';
 import { Language, translations } from '../i18n/translations';
 
+export { loadPhotoWithFallback } from '../engine/spriteAtlas';
+
 const INAT_API_BASE = 'https://api.inaturalist.org/v1';
+
+function createAbortError(): Error {
+  const err = new Error('Aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === 'AbortError';
+}
+
+type QueuedJsonResult<T> =
+  | { aborted: true; error: unknown }
+  | { aborted: false; status: number; ok: boolean; statusText: string; data: T | null };
+
+async function enqueueInatJson<T>(
+  url: string,
+  locale: Language,
+  signal?: AbortSignal,
+  allowNotFound = false
+): Promise<{ status: number; data: T }> {
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
+
+  const outcome = await globalInatQueue.enqueue<QueuedJsonResult<T>>(async () => {
+    if (signal?.aborted) {
+      return { aborted: true, error: createAbortError() };
+    }
+    try {
+      const res = await fetch(url, { signal });
+      if (!res.ok) {
+        if (allowNotFound && res.status === 404) {
+          return { aborted: false, status: 404, ok: false, statusText: res.statusText, data: null };
+        }
+        if (res.status === 429) {
+          throw new Error(translations[locale].apiRateLimit);
+        }
+        throw new Error(`${translations[locale].apiRequestFailed}: ${res.status} ${res.statusText}`);
+      }
+      const data: T = await res.json();
+      return { aborted: false, status: res.status, ok: true, statusText: res.statusText, data };
+    } catch (err: unknown) {
+      if (signal?.aborted || isAbortError(err)) {
+        return { aborted: true, error: isAbortError(err) ? err : createAbortError() };
+      }
+      throw err;
+    }
+  });
+
+  if (outcome.aborted) {
+    throw outcome.error instanceof Error ? outcome.error : createAbortError();
+  }
+
+  return { status: outcome.status, data: outcome.data as T };
+}
 
 /**
  * Resolves an iNaturalist photo URL to the requested size (default 'medium').
@@ -64,15 +127,135 @@ export function isObservationObscured(obs: InatObservation): boolean {
   return false;
 }
 
+export async function searchTaxaAutocomplete(
+  query: string,
+  locale: Language = 'en',
+  signal?: AbortSignal
+): Promise<InatTaxonAutocompleteResult[]> {
+  const trimmed = query.trim();
+  if (trimmed.length < 2) {
+    return [];
+  }
+
+  const params = new URLSearchParams({
+    q: trimmed,
+    per_page: '10',
+    locale,
+  });
+  const url = `${INAT_API_BASE}/taxa/autocomplete?${params.toString()}`;
+  const { data } = await enqueueInatJson<{ results?: InatTaxonAutocompleteResult[] }>(url, locale, signal);
+  return data.results || [];
+}
+
+export async function searchPlacesAutocomplete(
+  query: string,
+  signal?: AbortSignal
+): Promise<InatPlaceAutocompleteResult[]> {
+  const trimmed = query.trim();
+  if (trimmed.length < 2) {
+    return [];
+  }
+
+  const params = new URLSearchParams({
+    q: trimmed,
+    per_page: '10',
+  });
+  const url = `${INAT_API_BASE}/places/autocomplete?${params.toString()}`;
+  const { data } = await enqueueInatJson<{ results?: InatPlaceAutocompleteResult[] }>(url, 'en', signal);
+  return data.results || [];
+}
+
+export async function fetchTaxonById(
+  id: number,
+  locale: Language = 'en',
+  signal?: AbortSignal
+): Promise<InatTaxonAutocompleteResult | null> {
+  if (!Number.isInteger(id) || id <= 0) {
+    return null;
+  }
+
+  const params = new URLSearchParams({ locale });
+  const url = `${INAT_API_BASE}/taxa/${id}?${params.toString()}`;
+  const { status, data } = await enqueueInatJson<{ results?: InatTaxonAutocompleteResult[] }>(
+    url,
+    locale,
+    signal,
+    true
+  );
+  if (status === 404 || !data) {
+    return null;
+  }
+  return data.results?.[0] || null;
+}
+
+export async function fetchPlaceById(
+  id: number,
+  signal?: AbortSignal
+): Promise<InatPlaceAutocompleteResult | null> {
+  if (!Number.isInteger(id) || id <= 0) {
+    return null;
+  }
+
+  const url = `${INAT_API_BASE}/places/${id}`;
+  const { status, data } = await enqueueInatJson<{ results?: InatPlaceAutocompleteResult[] }>(
+    url,
+    'en',
+    signal,
+    true
+  );
+  if (status === 404 || !data) {
+    return null;
+  }
+  return data.results?.[0] || null;
+}
+
 export interface FetchOptions {
-  username: string;
+  username?: string;
+  taxonId?: number;
+  placeId?: number;
   d1?: string;
   d2?: string;
   maxObservations?: number;
+  startAfterId?: number;
   useCache?: boolean;
   locale?: 'cs' | 'en';
   onProgress?: (loaded: number, total: number) => void;
   signal?: AbortSignal;
+}
+
+export interface ObservationCountOptions {
+  username?: string;
+  taxonId?: number;
+  placeId?: number;
+  d1?: string;
+  d2?: string;
+  signal?: AbortSignal;
+  locale?: Language;
+}
+
+export interface PaginatedObservationsResult {
+  observations: InatObservation[];
+  totalAvailable: number;
+  lastId: number;
+  hasMore: boolean;
+}
+
+function appendFilterParams(
+  params: URLSearchParams,
+  filters: { username?: string; taxonId?: number; placeId?: number; d1?: string; d2?: string }
+): void {
+  const cleanUser = filters.username?.trim();
+  if (cleanUser) {
+    params.append('user_id', cleanUser);
+  }
+  if (typeof filters.taxonId === 'number' && Number.isInteger(filters.taxonId) && filters.taxonId > 0) {
+    params.append('taxon_id', filters.taxonId.toString());
+  }
+  if (typeof filters.placeId === 'number' && Number.isInteger(filters.placeId) && filters.placeId > 0) {
+    params.append('place_id', filters.placeId.toString());
+  }
+  if (filters.d1) params.append('d1', filters.d1);
+  if (filters.d2) params.append('d2', filters.d2);
 }
 
 export async function fetchObservationCount(
@@ -80,98 +263,152 @@ export async function fetchObservationCount(
   d1?: string,
   d2?: string,
   signal?: AbortSignal,
-  locale: Language = 'en'
+  locale?: Language
+): Promise<number>;
+export async function fetchObservationCount(options: ObservationCountOptions): Promise<number>;
+export async function fetchObservationCount(
+  optionsOrUsername: string | ObservationCountOptions,
+  d1Arg?: string,
+  d2Arg?: string,
+  signalArg?: AbortSignal,
+  localeArg: Language = 'en'
 ): Promise<number> {
+  const opts: ObservationCountOptions =
+    typeof optionsOrUsername === 'string'
+      ? {
+          username: optionsOrUsername,
+          d1: d1Arg,
+          d2: d2Arg,
+          signal: signalArg,
+          locale: localeArg,
+        }
+      : optionsOrUsername;
+
+  const locale = opts.locale ?? 'en';
   const params = new URLSearchParams({
-    user_id: username,
     geo: 'true',
     per_page: '0',
   });
-  if (d1) params.append('d1', d1);
-  if (d2) params.append('d2', d2);
+  appendFilterParams(params, opts);
 
   const url = `${INAT_API_BASE}/observations?${params.toString()}`;
-  return globalInatQueue.enqueue(async () => {
-    const res = await fetch(url, { signal });
-    if (!res.ok) {
-      if (res.status === 429) {
-        throw new Error(translations[locale].apiRateLimit);
-      }
-      throw new Error(`${translations[locale].apiRequestFailed}: ${res.status} ${res.statusText}`);
-    }
-    const data: InatApiResponse = await res.json();
-    return data.total_results || 0;
-  });
+  const { data } = await enqueueInatJson<InatApiResponse>(url, locale, opts.signal);
+  return data.total_results || 0;
 }
 
-export async function fetchObservations(options: FetchOptions): Promise<InatObservation[]> {
+export async function fetchObservationsPaginated(
+  options: FetchOptions
+): Promise<PaginatedObservationsResult> {
   const {
     username,
+    taxonId,
+    placeId,
     d1,
     d2,
-    maxObservations = 50000,
+    startAfterId = 0,
     useCache = true,
     locale = 'en',
     onProgress,
     signal,
   } = options;
 
-  if (useCache) {
-    const cached = await getCachedObservations(username, d1, d2, locale);
+  const cleanUsername = username?.trim() || '';
+  const effectiveMaxObservations = options.maxObservations ?? (cleanUsername ? 50000 : 1000);
+  const isContinuation = startAfterId > 0;
+
+  if (useCache && !isContinuation) {
+    const cached = await getCachedObservations(cleanUsername, d1, d2, locale, taxonId, placeId);
     if (cached && cached.length > 0) {
       if (onProgress) onProgress(cached.length, cached.length);
-      return cached;
+      const cachedLastId = cached.reduce((max, obs) => Math.max(max, obs.id), 0);
+      return {
+        observations: cached,
+        totalAvailable: cached.length,
+        lastId: cachedLastId,
+        hasMore: false,
+      };
     }
   }
 
-  // 1. Get total count
-  const totalAvailable = await fetchObservationCount(username, d1, d2, signal, locale);
-  const targetTotal = Math.min(totalAvailable, maxObservations);
+  let totalAvailable: number;
+  try {
+    totalAvailable = await fetchObservationCount({
+      username: cleanUsername || undefined,
+      taxonId,
+      placeId,
+      d1,
+      d2,
+      signal,
+      locale,
+    });
+  } catch (err: unknown) {
+    if (signal?.aborted || isAbortError(err)) {
+      throw new Error(translations[locale].apiLoadCancelled);
+    }
+    throw err;
+  }
+
+  const targetTotal = Math.min(totalAvailable, effectiveMaxObservations);
 
   if (targetTotal === 0) {
-    return [];
+    return {
+      observations: [],
+      totalAvailable,
+      lastId: startAfterId,
+      hasMore: false,
+    };
   }
 
   if (onProgress) onProgress(0, targetTotal);
 
   const allObservations: InatObservation[] = [];
-  let lastId = 0;
+  let lastId = startAfterId;
   const perPage = 200;
+  let lastBatchLength = 0;
+  let endedByShortBatch = false;
 
   while (allObservations.length < targetTotal) {
     if (signal?.aborted) {
       throw new Error(translations[locale].apiLoadCancelled);
     }
 
+    const remaining = targetTotal - allObservations.length;
+    const batchPerPage = Math.min(perPage, Math.max(1, remaining));
+
     const params = new URLSearchParams({
-      user_id: username,
       geo: 'true',
       order_by: 'id',
       order: 'asc',
-      per_page: perPage.toString(),
+      per_page: batchPerPage.toString(),
       locale,
     });
-    if (d1) params.append('d1', d1);
-    if (d2) params.append('d2', d2);
+    appendFilterParams(params, {
+      username: cleanUsername || undefined,
+      taxonId,
+      placeId,
+      d1,
+      d2,
+    });
     if (lastId > 0) {
       params.append('id_above', lastId.toString());
     }
 
     const url = `${INAT_API_BASE}/observations?${params.toString()}`;
 
-    const batch = await globalInatQueue.enqueue(async () => {
-      const res = await fetch(url, { signal });
-      if (!res.ok) {
-        if (res.status === 429) {
-          throw new Error(translations[locale].apiRateLimit);
-        }
-        throw new Error(`${translations[locale].apiRequestFailed}: ${res.status}`);
+    let batch: InatObservation[];
+    try {
+      const { data } = await enqueueInatJson<InatApiResponse>(url, locale, signal);
+      batch = data.results || [];
+    } catch (err: unknown) {
+      if (signal?.aborted || isAbortError(err)) {
+        throw new Error(translations[locale].apiLoadCancelled);
       }
-      const data: InatApiResponse = await res.json();
-      return data.results || [];
-    });
+      throw err;
+    }
 
+    lastBatchLength = batch.length;
     if (batch.length === 0) {
+      endedByShortBatch = true;
       break;
     }
 
@@ -187,7 +424,8 @@ export async function fetchObservations(options: FetchOptions): Promise<InatObse
       onProgress(Math.min(allObservations.length, targetTotal), targetTotal);
     }
 
-    if (batch.length < perPage) {
+    if (batch.length < batchPerPage) {
+      endedByShortBatch = true;
       break; // End of list
     }
   }
@@ -199,9 +437,23 @@ export async function fetchObservations(options: FetchOptions): Promise<InatObse
     return timeA - timeB;
   });
 
-  // Save to cache
-  await setCachedObservations(username, d1, d2, allObservations, locale);
+  // Save to cache only for initial page loads
+  if (!isContinuation) {
+    await setCachedObservations(cleanUsername, d1, d2, allObservations, locale, taxonId, placeId);
+  }
 
-  return allObservations;
+  const hasMore = !endedByShortBatch && lastBatchLength > 0 && allObservations.length < totalAvailable;
+
+  return {
+    observations: allObservations,
+    totalAvailable,
+    lastId,
+    hasMore,
+  };
+}
+
+export async function fetchObservations(options: FetchOptions): Promise<InatObservation[]> {
+  const result = await fetchObservationsPaginated(options);
+  return result.observations;
 }
 

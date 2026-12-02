@@ -1,7 +1,7 @@
 import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
 import { ExportConfig, ExportProgress } from '../types/export';
-import { SoundCue } from '../types/timeline';
-import { SoundEngine } from './soundEngine';
+import { SoundCue, SoundSetKey } from '../types/timeline';
+import { SoundEngine, globalSoundEngine } from './soundEngine';
 
 export interface VideoRenderFrameCallback {
   (timeSec: number, targetCanvas: HTMLCanvasElement): Promise<void>;
@@ -12,19 +12,20 @@ export async function exportToMp4(
   soundCues: SoundCue[],
   config: ExportConfig,
   renderFrame: VideoRenderFrameCallback,
-  onProgress?: (progress: ExportProgress) => void
+  onProgress?: (progress: ExportProgress) => void,
+  soundSet: SoundSetKey = globalSoundEngine.getSoundSet()
 ): Promise<Blob> {
   const hasWebCodecs = typeof window !== 'undefined' && 'VideoEncoder' in window;
 
   if (hasWebCodecs) {
     try {
-      return await exportWithWebCodecs(durationSeconds, soundCues, config, renderFrame, onProgress);
+      return await exportWithWebCodecs(durationSeconds, soundCues, config, renderFrame, onProgress, soundSet);
     } catch (err) {
       console.warn('WebCodecs failed, falling back to MediaRecorder:', err);
-      return await exportWithMediaRecorder(durationSeconds, soundCues, config, renderFrame, onProgress);
+      return await exportWithMediaRecorder(durationSeconds, soundCues, config, renderFrame, onProgress, soundSet);
     }
   } else {
-    return await exportWithMediaRecorder(durationSeconds, soundCues, config, renderFrame, onProgress);
+    return await exportWithMediaRecorder(durationSeconds, soundCues, config, renderFrame, onProgress, soundSet);
   }
 }
 
@@ -82,7 +83,8 @@ async function exportWithWebCodecs(
   soundCues: SoundCue[],
   config: ExportConfig,
   renderFrame: VideoRenderFrameCallback,
-  onProgress?: (progress: ExportProgress) => void
+  onProgress?: (progress: ExportProgress) => void,
+  soundSet: SoundSetKey = 'classic'
 ): Promise<Blob> {
   const speed = config.speed && config.speed > 0 ? config.speed : 1.0;
   const outputDuration = durationSeconds / speed;
@@ -132,7 +134,7 @@ async function exportWithWebCodecs(
         ...c,
         t: c.t / speed,
       }));
-      const audioBuffer = await SoundEngine.renderOfflineAudio(scaledCues, outputDuration);
+      const audioBuffer = await SoundEngine.renderOfflineAudio(scaledCues, outputDuration, soundSet);
       const sampleRate = audioBuffer.sampleRate;
       const numChannels = audioBuffer.numberOfChannels;
 
@@ -262,7 +264,8 @@ async function exportWithMediaRecorder(
   soundCues: SoundCue[],
   config: ExportConfig,
   renderFrame: VideoRenderFrameCallback,
-  onProgress?: (progress: ExportProgress) => void
+  onProgress?: (progress: ExportProgress) => void,
+  soundSet: SoundSetKey = 'classic'
 ): Promise<Blob> {
   const speed = config.speed && config.speed > 0 ? config.speed : 1.0;
   const outputDuration = durationSeconds / speed;
@@ -291,7 +294,7 @@ async function exportWithMediaRecorder(
       for (const cue of soundCues) {
         const cueTime = cue.t / speed;
         if (cueTime >= 0 && cueTime < outputDuration) {
-          SoundEngine.renderCueIntoContext(audioCtx, dest, cue, startTime + cueTime);
+          SoundEngine.renderCueIntoContext(audioCtx, dest, cue, startTime + cueTime, soundSet);
         }
       }
     } catch {

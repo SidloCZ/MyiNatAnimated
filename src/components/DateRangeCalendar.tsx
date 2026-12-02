@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { ChevronLeft, ChevronRight, ChevronDown, X, Check } from 'lucide-react';
-import { Language, translations } from '../i18n/translations';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { ChevronLeft, ChevronRight, ChevronDown, X, Check, RotateCcw } from 'lucide-react';
+import { Language, translations, formatLocalizedDate } from '../i18n/translations';
 
-interface DateRangeCalendarProps {
+export interface DateRangeCalendarProps {
   dateFrom: string; // 'YYYY-MM-DD'
   dateTo: string;   // 'YYYY-MM-DD'
   activeField: 'from' | 'to';
@@ -11,6 +11,34 @@ interface DateRangeCalendarProps {
   onClear: () => void;
   onClose: () => void;
   locale?: Language;
+  minDate?: string;
+  maxDate?: string;
+  availableDates?: Set<string>;
+  observationCountsByDate?: Map<string, number>;
+  singleClickSelectsDay?: boolean;
+  onResetRange?: () => void;
+  resetLabel?: string;
+}
+
+export function isDateWithinBounds(
+  dateStr: string,
+  minDate?: string,
+  maxDate?: string
+): boolean {
+  if (minDate && dateStr < minDate) return false;
+  if (maxDate && dateStr > maxDate) return false;
+  return true;
+}
+
+export function resolveSingleClickRange(
+  clickedDate: string,
+  currentFrom: string,
+  currentTo: string
+): [string, string] {
+  if (currentFrom && currentTo && currentFrom === currentTo && clickedDate !== currentFrom) {
+    return currentFrom < clickedDate ? [currentFrom, clickedDate] : [clickedDate, currentFrom];
+  }
+  return [clickedDate, clickedDate];
 }
 
 function parseIso(isoStr: string): { year: number; month: number; day: number } | null {
@@ -36,15 +64,23 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
   onClear,
   onClose,
   locale = 'en',
+  minDate,
+  maxDate,
+  availableDates,
+  observationCountsByDate,
+  singleClickSelectsDay = false,
+  onResetRange,
+  resetLabel,
 }) => {
   // Navigation mode: 'days' | 'months' | 'years'
   const [viewMode, setViewMode] = useState<'days' | 'months' | 'years'>('days');
 
-  // Initial month to display (from active field date, fallback to other field, or today)
+  // Initial month to display (from active field date, fallback to other field, dataset bounds, or today)
   const [viewDate, setViewDate] = useState(() => {
-    const targetDateStr = activeField === 'from'
-      ? (dateFrom || dateTo)
-      : (dateTo || dateFrom);
+    const targetDateStr =
+      activeField === 'from'
+        ? dateFrom || dateTo || minDate || maxDate || ''
+        : dateTo || dateFrom || maxDate || minDate || '';
 
     const parsed = parseIso(targetDateStr);
     if (parsed) {
@@ -64,11 +100,12 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
     setYearDecadeBase(Math.floor(viewYear / 12) * 12);
   }, [viewYear]);
 
-  // When activeField changes or date is set, if viewDate is far off, sync it
+  // When activeField changes, sync viewDate if target date exists
   useEffect(() => {
-    const targetDateStr = activeField === 'from'
-      ? (dateFrom || dateTo)
-      : (dateTo || dateFrom);
+    const targetDateStr =
+      activeField === 'from'
+        ? dateFrom || dateTo || minDate || ''
+        : dateTo || dateFrom || maxDate || '';
     const parsed = parseIso(targetDateStr);
     if (parsed) {
       setViewDate(new Date(parsed.year, parsed.month, 1));
@@ -79,19 +116,34 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [dragAnchor, setDragAnchor] = useState<string | null>(null);
   const [dragHover, setDragHover] = useState<string | null>(null);
+  const suppressNextClickRef = useRef(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const applySingleClickSelection = useCallback(
+    (dateStr: string) => {
+      if (!isDateWithinBounds(dateStr, minDate, maxDate)) return;
+      if (singleClickSelectsDay) {
+        const [start, end] = resolveSingleClickRange(dateStr, dateFrom, dateTo);
+        onSelectRange(start, end);
+      } else {
+        onSelectDate(activeField, dateStr);
+      }
+    },
+    [minDate, maxDate, singleClickSelectsDay, dateFrom, dateTo, onSelectRange, onSelectDate, activeField]
+  );
 
   // Global mouseup listener for drag release outside days
   useEffect(() => {
     const handleGlobalMouseUp = () => {
       if (isDragging) {
+        suppressNextClickRef.current = true;
         if (dragAnchor && dragHover && dragAnchor !== dragHover) {
           const start = dragAnchor < dragHover ? dragAnchor : dragHover;
           const end = dragAnchor < dragHover ? dragHover : dragAnchor;
           onSelectRange(start, end);
         } else if (dragAnchor) {
-          onSelectDate(activeField, dragAnchor);
+          applySingleClickSelection(dragAnchor);
         }
         setIsDragging(false);
         setDragAnchor(null);
@@ -101,7 +153,7 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
 
     window.addEventListener('mouseup', handleGlobalMouseUp);
     return () => window.removeEventListener('mouseup', handleGlobalMouseUp);
-  }, [isDragging, dragAnchor, dragHover, activeField, onSelectDate, onSelectRange]);
+  }, [isDragging, dragAnchor, dragHover, onSelectRange, applySingleClickSelection]);
 
   const t = translations[locale];
   const monthNames = t.calendarMonths;
@@ -197,27 +249,37 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
     return null;
   }, [isDragging, dragAnchor, dragHover, dateFrom, dateTo]);
 
-  const handleDayMouseDown = (dateStr: string) => {
+  const handleDayMouseDown = (dateStr: string, isDisabled: boolean) => {
+    if (isDisabled) return;
+    suppressNextClickRef.current = false;
     setIsDragging(true);
     setDragAnchor(dateStr);
     setDragHover(dateStr);
   };
 
-  const handleDayMouseEnter = (dateStr: string) => {
-    if (isDragging) {
+  const handleDayMouseEnter = (dateStr: string, isDisabled: boolean) => {
+    if (isDragging && !isDisabled) {
       setDragHover(dateStr);
     }
   };
 
-  const handleDayClick = (dateStr: string) => {
+  const handleDayClick = (dateStr: string, isDisabled: boolean) => {
+    if (isDisabled) return;
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      return;
+    }
     if (!isDragging) {
-      onSelectDate(activeField, dateStr);
+      applySingleClickSelection(dateStr);
     }
   };
 
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const isTodayDisabled = !isDateWithinBounds(todayIso, minDate, maxDate);
+
   const setToday = () => {
-    const today = new Date().toISOString().slice(0, 10);
-    onSelectDate(activeField, today);
+    if (isTodayDisabled) return;
+    applySingleClickSelection(todayIso);
     setViewDate(new Date());
     setViewMode('days');
   };
@@ -285,7 +347,7 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
       {/* VIEW MODE 1: YEARS GRID */}
       {viewMode === 'years' && (
         <div className="py-1">
-          <div className="text-[11px] font-medium text-slate-400 mb-2 px-1">
+          <div className="text-xs font-medium text-slate-300 mb-2 px-1">
             {t.calendarStep1Year}
           </div>
           <div className="grid grid-cols-4 gap-1.5">
@@ -317,7 +379,7 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
       {/* VIEW MODE 2: MONTHS GRID */}
       {viewMode === 'months' && (
         <div className="py-1">
-          <div className="text-[11px] font-medium text-slate-400 mb-2 px-1">
+          <div className="text-xs font-medium text-slate-300 mb-2 px-1">
             {t.calendarStep2Month(viewYear)}
           </div>
           <div className="grid grid-cols-3 gap-1.5">
@@ -355,8 +417,8 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
             {weekdays.map((day, idx) => (
               <div
                 key={day}
-                className={`text-[10px] font-semibold py-0.5 ${
-                  idx >= 5 ? 'text-emerald-400/80' : 'text-slate-400'
+                className={`text-xs font-semibold py-0.5 ${
+                  idx >= 5 ? 'text-emerald-400/90' : 'text-slate-400'
                 }`}
               >
                 {day}
@@ -367,39 +429,57 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
           {/* Days grid */}
           <div className="grid grid-cols-7 gap-1">
             {calendarDays.map(({ dateStr, dayNumber, isCurrentMonth, isToday }) => {
+              const isDisabled = !isDateWithinBounds(dateStr, minDate, maxDate);
               const isFrom = dateStr === dateFrom;
               const isTo = dateStr === dateTo;
-              const isEndpoint = isFrom || isTo;
+              const isEndpoint = !isDisabled && (isFrom || isTo);
+              const hasObservations = !isDisabled && Boolean(availableDates?.has(dateStr));
+              const obsCount = observationCountsByDate?.get(dateStr);
 
               const inRange =
+                !isDisabled &&
                 activeRange &&
                 dateStr >= activeRange.start &&
                 dateStr <= activeRange.end;
 
-              let btnClass = 'text-slate-300 hover:bg-slate-800 hover:text-white rounded-lg';
+              let btnClass = 'text-slate-200 hover:bg-slate-800 hover:text-white rounded-lg cursor-pointer';
 
-              if (!isCurrentMonth) {
-                btnClass = 'text-slate-600 hover:text-slate-400 hover:bg-slate-800/40 rounded-lg';
-              }
-
-              if (isEndpoint) {
-                btnClass = 'bg-emerald-500 text-slate-950 font-bold shadow-md hover:bg-emerald-400 rounded-lg';
+              if (isDisabled) {
+                btnClass = 'text-slate-700 cursor-not-allowed rounded-lg';
+              } else if (isEndpoint) {
+                btnClass = 'bg-emerald-500 text-slate-950 font-bold shadow-md hover:bg-emerald-400 rounded-lg cursor-pointer';
               } else if (inRange) {
-                btnClass = 'bg-emerald-500/20 text-emerald-200 font-semibold hover:bg-emerald-500/30 rounded-lg';
+                btnClass = 'bg-emerald-500/20 text-emerald-200 font-semibold hover:bg-emerald-500/30 rounded-lg cursor-pointer';
               } else if (isToday) {
-                btnClass = 'border border-emerald-500/50 text-emerald-300 font-semibold hover:bg-slate-800 rounded-lg';
+                btnClass = 'border border-emerald-500/50 text-emerald-300 font-semibold hover:bg-slate-800 rounded-lg cursor-pointer';
+              } else if (!isCurrentMonth) {
+                btnClass = 'text-slate-500 hover:text-slate-300 hover:bg-slate-800/40 rounded-lg cursor-pointer';
               }
+
+              const dayTitle =
+                !isDisabled && obsCount !== undefined && obsCount > 0
+                  ? `${formatLocalizedDate(dateStr, locale)}: ${obsCount}`
+                  : undefined;
 
               return (
                 <div key={dateStr} className="flex items-center justify-center">
                   <button
                     type="button"
-                    onMouseDown={() => handleDayMouseDown(dateStr)}
-                    onMouseEnter={() => handleDayMouseEnter(dateStr)}
-                    onClick={() => handleDayClick(dateStr)}
-                    className={`w-7 h-7 text-[11px] flex items-center justify-center transition-all cursor-pointer ${btnClass}`}
+                    disabled={isDisabled}
+                    title={dayTitle}
+                    data-date={dateStr}
+                    onMouseDown={() => handleDayMouseDown(dateStr, isDisabled)}
+                    onMouseEnter={() => handleDayMouseEnter(dateStr, isDisabled)}
+                    onClick={() => handleDayClick(dateStr, isDisabled)}
+                    className={`relative w-8 h-8 text-xs flex flex-col items-center justify-center transition-all ${btnClass}`}
                   >
-                    {dayNumber}
+                    <span className="leading-none">{dayNumber}</span>
+                    {hasObservations && (
+                      <span
+                        className="w-1 h-1 rounded-full bg-emerald-400 mt-0.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
                   </button>
                 </div>
               );
@@ -409,21 +489,35 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
       )}
 
       {/* Footer */}
-      <div className="mt-2.5 pt-2 border-t border-slate-800 flex items-center justify-between text-xs">
-        <button
-          type="button"
-          onClick={setToday}
-          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-[11px] font-medium transition cursor-pointer"
-        >
-          {t.calendarToday}
-        </button>
+      <div className="mt-2.5 pt-2 border-t border-slate-800 flex items-center justify-between gap-1.5 text-xs">
+        <div className="flex items-center gap-1.5">
+          {!isTodayDisabled && (
+            <button
+              type="button"
+              onClick={setToday}
+              className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-medium transition cursor-pointer"
+            >
+              {t.calendarToday}
+            </button>
+          )}
+          {onResetRange && (
+            <button
+              type="button"
+              onClick={onResetRange}
+              className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-medium transition cursor-pointer flex items-center gap-1"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>{resetLabel || t.resetRangeBtn}</span>
+            </button>
+          )}
+        </div>
 
         <div className="flex items-center gap-1.5">
-          {(dateFrom || dateTo) && (
+          {(dateFrom || dateTo) && !onResetRange && (
             <button
               type="button"
               onClick={onClear}
-              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 text-[11px] font-medium transition cursor-pointer flex items-center gap-1"
+              className="px-2 py-1 rounded bg-slate-800 hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 text-xs font-medium transition cursor-pointer flex items-center gap-1"
               title={t.calendarClearTitle}
             >
               <X className="w-3 h-3" />
@@ -434,7 +528,7 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold transition cursor-pointer flex items-center gap-1"
+            className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition cursor-pointer flex items-center gap-1"
           >
             <Check className="w-3 h-3" />
             <span>{t.calendarDone}</span>
