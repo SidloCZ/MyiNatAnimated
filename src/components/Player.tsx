@@ -692,6 +692,7 @@ export const Player: React.FC<PlayerProps> = ({
   useEffect(() => {
     const handleFullscreenChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
+      setIsStyleMenuOpen(false);
     };
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
@@ -722,6 +723,7 @@ export const Player: React.FC<PlayerProps> = ({
         highlightPauseSeconds: nextPacing.cardDurationSeconds,
         sequenceBaseZoom: nextPacing.sequenceBaseZoom,
         sequenceZoomRate: nextPacing.sequenceZoomRate,
+        sequenceMaxSpanKm: nextPacing.sequenceMaxSpanKm,
         viewportWidth: viewportSize.width,
         viewportHeight: viewportSize.height,
       });
@@ -1204,6 +1206,76 @@ export const Player: React.FC<PlayerProps> = ({
     }
   };
 
+  const renderMapStyleControl = (placement: 'top' | 'bottom') => {
+    const isTopBar = placement === 'bottom';
+    return (
+      <div className="relative" ref={styleMenuRef}>
+        <button
+          type="button"
+          onClick={() => setIsStyleMenuOpen((open) => !open)}
+          aria-haspopup="listbox"
+          aria-expanded={isStyleMenuOpen}
+          className={`h-9 flex items-center gap-1.5 pl-3 pr-2.5 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+            isTopBar
+              ? `bg-slate-900/90 shadow-md backdrop-blur-md ${
+                  isStyleMenuOpen
+                    ? 'border-emerald-500/50 text-white'
+                    : 'border-slate-800 text-slate-300 hover:text-white hover:border-slate-700'
+                }`
+              : isStyleMenuOpen
+                ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+                : 'bg-slate-900 hover:bg-slate-800 border-slate-800 text-slate-300 hover:text-white'
+          }`}
+          title={t.mapStyleTitle}
+        >
+          <MapIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          <span className={isTopBar ? 'truncate max-w-[9rem]' : 'hidden sm:inline truncate max-w-[9rem]'}>
+            {activeStyleLabel}
+          </span>
+          <ChevronDown
+            className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${
+              isStyleMenuOpen ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {isStyleMenuOpen && (
+          <div
+            role="listbox"
+            aria-label={t.mapStyleTitle}
+            className={`absolute ${
+              isTopBar ? 'top-full right-0 mt-1.5' : 'bottom-full left-0 mb-2.5'
+            } w-52 p-1 rounded-xl bg-slate-900/95 border border-slate-800 shadow-2xl backdrop-blur-md z-40`}
+          >
+            {styleOptions.map((option) => {
+              const isActive = option.key === mapStyleKey;
+              return (
+                <button
+                  key={option.key}
+                  type="button"
+                  role="option"
+                  aria-selected={isActive}
+                  onClick={() => {
+                    handleStyleChange(option.key);
+                    setIsStyleMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left transition cursor-pointer ${
+                    isActive
+                      ? 'bg-emerald-500/15 text-emerald-300'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <span className="whitespace-nowrap">{option.label}</span>
+                  {isActive && <Check className="w-3.5 h-3.5 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="relative w-full h-[85vh] sm:h-[88vh] rounded-2xl overflow-hidden border border-slate-800 shadow-2xl bg-slate-950 flex flex-col select-none">
       {/* Map and Canvas Viewport */}
@@ -1315,57 +1387,21 @@ export const Player: React.FC<PlayerProps> = ({
           )}
 
           <div className="flex items-center gap-2 pointer-events-auto">
-            <div className="relative" ref={styleMenuRef}>
-              <button
-                type="button"
-                onClick={() => setIsStyleMenuOpen((open) => !open)}
-                aria-haspopup="listbox"
-                aria-expanded={isStyleMenuOpen}
-                className={`h-9 flex items-center gap-1.5 pl-3 pr-2.5 rounded-xl bg-slate-900/90 border shadow-md backdrop-blur-md text-xs font-semibold transition cursor-pointer ${isStyleMenuOpen
-                    ? 'border-emerald-500/50 text-white'
-                    : 'border-slate-800 text-slate-300 hover:text-white hover:border-slate-700'
-                  }`}
-                title={t.mapStyleTitle}
-              >
-                <MapIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span className="truncate max-w-[9rem]">{activeStyleLabel}</span>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${isStyleMenuOpen ? 'rotate-180' : ''
-                    }`}
+            {isFullscreen && (
+              <>
+                <TimingControlsPopover
+                  value={pacingSettings}
+                  autoPreset={autoPreset}
+                  totalDuration={timeline.duration}
+                  onChange={handlePacingChange}
+                  onOpenChange={setIsPacingMenuOpen}
+                  disabled={isFlyingBack}
+                  locale={locale}
+                  placement="bottom"
                 />
-              </button>
-
-              {isStyleMenuOpen && (
-                <div
-                  role="listbox"
-                  aria-label={t.mapStyleTitle}
-                  className="absolute top-full right-0 mt-1.5 w-52 p-1 rounded-xl bg-slate-900/95 border border-slate-800 shadow-2xl backdrop-blur-md z-40"
-                >
-                  {styleOptions.map((option) => {
-                    const isActive = option.key === mapStyleKey;
-                    return (
-                      <button
-                        key={option.key}
-                        type="button"
-                        role="option"
-                        aria-selected={isActive}
-                        onClick={() => {
-                          handleStyleChange(option.key);
-                          setIsStyleMenuOpen(false);
-                        }}
-                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left transition cursor-pointer ${isActive
-                            ? 'bg-emerald-500/15 text-emerald-300'
-                            : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                          }`}
-                      >
-                        <span className="whitespace-nowrap">{option.label}</span>
-                        {isActive && <Check className="w-3.5 h-3.5 shrink-0" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+                {renderMapStyleControl('bottom')}
+              </>
+            )}
 
             {/* Dynamic observation and species counters */}
             <div className="h-9 flex items-center gap-3 px-3 rounded-xl bg-slate-900/90 border border-slate-700/80 backdrop-blur-md text-xs shadow">
@@ -1460,16 +1496,22 @@ export const Player: React.FC<PlayerProps> = ({
               ariaLabel={t.exportSpeedLabel}
             />
 
-            {/* Pacing & card duration popover */}
-            <TimingControlsPopover
-              value={pacingSettings}
-              autoPreset={autoPreset}
-              totalDuration={timeline.duration}
-              onChange={handlePacingChange}
-              onOpenChange={setIsPacingMenuOpen}
-              disabled={isFlyingBack}
-              locale={locale}
-            />
+            {/* Pacing & map style controls (normal mode: bottom bar; fullscreen: top header row) */}
+            {!isFullscreen && (
+              <>
+                <TimingControlsPopover
+                  value={pacingSettings}
+                  autoPreset={autoPreset}
+                  totalDuration={timeline.duration}
+                  onChange={handlePacingChange}
+                  onOpenChange={setIsPacingMenuOpen}
+                  disabled={isFlyingBack}
+                  locale={locale}
+                  placement="top"
+                />
+                {renderMapStyleControl('top')}
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2">

@@ -210,6 +210,10 @@ export const translations = {
     debugStatusEdge: 'U\u00A0kraje',
     debugStatusOffScreen: 'Mimo obraz',
     debugSmallDistance: '<0,1\u00A0km',
+    debugColTime: 'Čas',
+    debugColDist: 'Vzdál.',
+    debugColTaxon: 'Taxon',
+    debugColStatus: 'Stav',
     debugSeekTo: (timeSec: string) => `Skočit na ${timeSec}\u00A0s`,
     debugPreviewToggle: 'Náhled vygenerovaného Markdown reportu',
     debugFooterSummary: (flagged: number, rows: number) =>
@@ -420,7 +424,11 @@ export const translations = {
     debugStatusVisible: 'Visible',
     debugStatusEdge: 'Edge',
     debugStatusOffScreen: 'Off-screen',
-    debugSmallDistance: '<0.1 km',
+    debugSmallDistance: '<0.1\u00A0km',
+    debugColTime: 'Time',
+    debugColDist: 'Dist',
+    debugColTaxon: 'Taxon',
+    debugColStatus: 'Status',
     debugSeekTo: (timeSec: string) => `Seek to ${timeSec}s`,
     debugPreviewToggle: 'Generated Markdown report preview',
     debugFooterSummary: (flagged: number, rows: number) =>

@@ -11,6 +11,7 @@ export interface TimingControlsPopoverProps {
   onOpenChange?: (isOpen: boolean) => void;
   disabled?: boolean;
   locale?: Language;
+  placement?: 'top' | 'bottom';
 }
 
 export const TimingControlsPopover: React.FC<TimingControlsPopoverProps> = ({
@@ -21,6 +22,7 @@ export const TimingControlsPopover: React.FC<TimingControlsPopoverProps> = ({
   onOpenChange,
   disabled = false,
   locale = 'en',
+  placement = 'top',
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -116,9 +118,15 @@ export const TimingControlsPopover: React.FC<TimingControlsPopoverProps> = ({
         aria-expanded={isOpen}
         title={t.pacingTitle}
         className={`h-9 flex items-center gap-1.5 px-2.5 rounded-xl border text-xs font-medium transition cursor-pointer ${
+          placement === 'bottom' ? 'backdrop-blur-md shadow-md ' : ''
+        }${
           isOpen
-            ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
-            : 'bg-slate-900 hover:bg-slate-800 border-slate-800 text-slate-300 hover:text-white'
+            ? placement === 'bottom'
+              ? 'bg-slate-900/90 border-emerald-500/50 text-emerald-300'
+              : 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+            : placement === 'bottom'
+              ? 'bg-slate-900/90 hover:bg-slate-900 border-slate-800 text-slate-300 hover:text-white'
+              : 'bg-slate-900 hover:bg-slate-800 border-slate-800 text-slate-300 hover:text-white'
         } ${disabled ? 'opacity-50 pointer-events-none' : ''}`}
       >
         <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -131,7 +139,11 @@ export const TimingControlsPopover: React.FC<TimingControlsPopoverProps> = ({
       </button>
 
       {isOpen && (
-        <div className="absolute bottom-full left-0 mb-2.5 w-72 sm:w-80 max-h-[75vh] overflow-y-auto p-4 rounded-2xl bg-slate-900/95 border border-slate-800 shadow-2xl backdrop-blur-md z-40 space-y-3.5">
+        <div
+          className={`absolute ${
+            placement === 'bottom' ? 'top-full right-0 mt-1.5' : 'bottom-full left-0 mb-2.5'
+          } w-72 sm:w-80 max-h-[75vh] overflow-y-auto p-4 rounded-2xl bg-slate-900/95 border border-slate-800 shadow-2xl backdrop-blur-md z-40 space-y-3.5`}
+        >
           {/* Header + Auto preset button */}
           <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
             <span className="text-xs font-bold text-white tracking-tight">{t.pacingTitle}</span>

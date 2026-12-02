@@ -57,8 +57,16 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
   const [userNote, setUserNote] = useState('');
   const [copied, setCopied] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
+  const [showTableHeader, setShowTableHeader] = useState(true);
 
   const pivotRowRef = useRef<HTMLDivElement | null>(null);
+  const tableScrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollTrackerRef = useRef({
+    lastScrollTop: 0,
+    accumDown: 0,
+    accumUp: 0,
+    ignoreUntilMs: 0,
+  });
   const copyTimerRef = useRef<number | null>(null);
 
   const analysis = useMemo(
@@ -73,14 +81,54 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
     [timeline, currentTime, radius, viewportWidth, viewportHeight]
   );
 
-  // Scroll to the pivot observation when modal opens
+  // Scroll to the pivot observation when modal opens and reset header fade state
   useEffect(() => {
     if (!isOpen) return;
+    setShowTableHeader(true);
+    scrollTrackerRef.current = {
+      lastScrollTop: tableScrollRef.current?.scrollTop ?? 0,
+      accumDown: 0,
+      accumUp: 0,
+      ignoreUntilMs: performance.now() + 550,
+    };
     const timer = window.setTimeout(() => {
       pivotRowRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }, 60);
     return () => window.clearTimeout(timer);
-  }, [isOpen, analysis.pivotIndex]);
+  }, [isOpen, analysis.pivotIndex, radius]);
+
+  const handleTableScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const st = e.currentTarget.scrollTop;
+    const tracker = scrollTrackerRef.current;
+    if (performance.now() < tracker.ignoreUntilMs) {
+      tracker.lastScrollTop = st;
+      return;
+    }
+
+    const delta = st - tracker.lastScrollTop;
+    tracker.lastScrollTop = st;
+
+    if (st <= 8) {
+      setShowTableHeader(true);
+      tracker.accumDown = 0;
+      tracker.accumUp = 0;
+      return;
+    }
+
+    if (delta > 0) {
+      tracker.accumDown += delta;
+      tracker.accumUp = 0;
+      if (tracker.accumDown >= 110) {
+        setShowTableHeader(false);
+      }
+    } else if (delta < 0) {
+      tracker.accumUp += -delta;
+      tracker.accumDown = 0;
+      if (tracker.accumUp >= 48) {
+        setShowTableHeader(true);
+      }
+    }
+  };
 
   // Close on Escape
   useEffect(() => {
@@ -363,107 +411,130 @@ export const DebugReportModal: React.FC<DebugReportModalProps> = ({
             </div>
 
             {/* Interactive list of events */}
-            <div className="max-h-64 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950 divide-y divide-slate-800/70">
-              {analysis.rows.map((row) => {
-                const isPivot = row.index === analysis.pivotIndex;
-                const isFlagged = flaggedIndices.has(row.index);
-                const isItalic = isItalicTaxonRank(row.taxonRank);
+            <div
+              ref={tableScrollRef}
+              onScroll={handleTableScroll}
+              className="max-h-64 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950 relative"
+            >
+              <div
+                aria-hidden={!showTableHeader}
+                className={`sticky top-0 z-10 flex items-center gap-2.5 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 bg-slate-900/95 backdrop-blur-sm border-b border-slate-800/90 transition-all duration-300 ${
+                  showTableHeader
+                    ? 'opacity-100 translate-y-0'
+                    : 'opacity-0 -translate-y-1 pointer-events-none'
+                }`}
+              >
+                <span className="w-4 shrink-0" />
+                <span className="w-16 shrink-0">#</span>
+                <span className="w-28 shrink-0">{t.debugColTime}</span>
+                <span className="w-20 shrink-0 hidden sm:block">{t.debugColDist}</span>
+                <span className="flex-1 min-w-0">{t.debugColTaxon}</span>
+                <span className="shrink-0 text-right">{t.debugColStatus}</span>
+                <span className="w-[22px] shrink-0" />
+              </div>
 
-                const statusBadge =
-                  row.dropScreen.status === 'VISIBLE'
-                    ? {
-                        cls: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25',
-                        label: t.debugStatusVisible,
-                      }
-                    : row.dropScreen.status === 'EDGE'
-                    ? {
-                        cls: 'bg-amber-500/10 text-amber-300 border-amber-500/30',
-                        label: t.debugStatusEdge,
-                      }
-                    : {
-                        cls: 'bg-rose-500/15 text-rose-300 border-rose-500/35',
-                        label: t.debugStatusOffScreen,
-                      };
+              <div className="divide-y divide-slate-800/70">
+                {analysis.rows.map((row) => {
+                  const isPivot = row.index === analysis.pivotIndex;
+                  const isFlagged = flaggedIndices.has(row.index);
+                  const isItalic = isItalicTaxonRank(row.taxonRank);
 
-                return (
-                  <div
-                    key={row.obsId}
-                    ref={isPivot ? pivotRowRef : undefined}
-                    onClick={() => toggleFlag(row.index)}
-                    className={`flex items-center gap-2.5 px-3 py-2 text-xs cursor-pointer transition ${
-                      isFlagged
-                        ? 'bg-amber-500/10 hover:bg-amber-500/15'
-                        : isPivot
-                        ? 'bg-emerald-500/10 hover:bg-emerald-500/15'
-                        : 'hover:bg-slate-900/90'
-                    }`}
-                  >
-                    {/* Flag checkbox */}
-                    <span
-                      className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition ${
+                  const statusBadge =
+                    row.dropScreen.status === 'VISIBLE'
+                      ? {
+                          cls: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25',
+                          label: t.debugStatusVisible,
+                        }
+                      : row.dropScreen.status === 'EDGE'
+                      ? {
+                          cls: 'bg-amber-500/10 text-amber-300 border-amber-500/30',
+                          label: t.debugStatusEdge,
+                        }
+                      : {
+                          cls: 'bg-rose-500/15 text-rose-300 border-rose-500/35',
+                          label: t.debugStatusOffScreen,
+                        };
+
+                  return (
+                    <div
+                      key={row.obsId}
+                      ref={isPivot ? pivotRowRef : undefined}
+                      onClick={() => toggleFlag(row.index)}
+                      className={`flex items-center gap-2.5 px-3 py-2 text-xs cursor-pointer transition ${
                         isFlagged
-                          ? 'bg-amber-500 border-amber-500 text-slate-950'
-                          : 'bg-slate-900 border-slate-700 text-transparent'
+                          ? 'bg-amber-500/10 hover:bg-amber-500/15'
+                          : isPivot
+                          ? 'bg-emerald-500/10 hover:bg-emerald-500/15'
+                          : 'hover:bg-slate-900/90'
                       }`}
                     >
-                      <Check className="w-3 h-3 stroke-[3]" />
-                    </span>
-
-                    {/* Number & Pivot badge */}
-                    <div className="w-16 shrink-0 flex items-center gap-1 tabular-nums">
-                      <span className="font-semibold text-slate-300">#{row.displayNumber}</span>
-                      {isPivot && (
-                        <span className="px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold uppercase">
-                          NOW
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Timing & flight */}
-                    <div className="w-28 shrink-0 tabular-nums text-[11px] flex items-center gap-1.5">
-                      <span className="text-slate-200 font-medium">{row.t.toFixed(2)}s</span>
-                      <span className="text-slate-500 flex items-center gap-0.5">
-                        {row.flightInfo && <Plane className="w-2.5 h-2.5 text-cyan-400" />}
-                        +{row.dtFromPrev.toFixed(2)}s
+                      {/* Flag checkbox */}
+                      <span
+                        className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition ${
+                          isFlagged
+                            ? 'bg-amber-500 border-amber-500 text-slate-950'
+                            : 'bg-slate-900 border-slate-700 text-transparent'
+                        }`}
+                      >
+                        <Check className="w-3 h-3 stroke-[3]" />
                       </span>
+
+                      {/* Number & Pivot badge */}
+                      <div className="w-16 shrink-0 flex items-center gap-1 tabular-nums">
+                        <span className="font-semibold text-slate-300">#{row.displayNumber}</span>
+                        {isPivot && (
+                          <span className="px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold uppercase">
+                            NOW
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Timing & flight */}
+                      <div className="w-28 shrink-0 tabular-nums text-[11px] flex items-center gap-1.5">
+                        <span className="text-slate-200 font-medium">{row.t.toFixed(2)}s</span>
+                        <span className="text-slate-500 flex items-center gap-0.5">
+                          {row.flightInfo && <Plane className="w-2.5 h-2.5 text-cyan-400" />}
+                          +{row.dtFromPrev.toFixed(2)}s
+                        </span>
+                      </div>
+
+                      {/* Distance */}
+                      <div className="w-20 shrink-0 tabular-nums text-[11px] text-slate-400 hidden sm:block">
+                        {row.distKmFromPrev >= 0.1
+                          ? `${row.distKmFromPrev.toFixed(1)}\u00A0km`
+                          : t.debugSmallDistance}
+                      </div>
+
+                      {/* Taxon */}
+                      <div className="flex-1 min-w-0 truncate text-slate-200">
+                        <span className={isItalic ? 'italic' : ''}>{row.taxonName}</span>
+                      </div>
+
+                      {/* Visibility status */}
+                      <span
+                        title={row.dropScreen.offsetSummary}
+                        className={`shrink-0 px-1.5 py-0.5 rounded border text-[10px] font-medium ${statusBadge.cls}`}
+                      >
+                        {statusBadge.label}
+                      </span>
+
+                      {/* Seek to event time */}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSeekToTime(row.t);
+                          onClose();
+                        }}
+                        title={t.debugSeekTo(row.t.toFixed(2))}
+                        className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-emerald-400 transition shrink-0 cursor-pointer"
+                      >
+                        <Crosshair className="w-3.5 h-3.5" />
+                      </button>
                     </div>
-
-                    {/* Distance */}
-                    <div className="w-20 shrink-0 tabular-nums text-[11px] text-slate-400 hidden sm:block">
-                      {row.distKmFromPrev >= 0.1
-                        ? `${row.distKmFromPrev.toFixed(1)}\u00A0km`
-                        : t.debugSmallDistance}
-                    </div>
-
-                    {/* Taxon */}
-                    <div className="flex-1 min-w-0 truncate text-slate-200">
-                      <span className={isItalic ? 'italic' : ''}>{row.taxonName}</span>
-                    </div>
-
-                    {/* Visibility status */}
-                    <span
-                      title={row.dropScreen.offsetSummary}
-                      className={`shrink-0 px-1.5 py-0.5 rounded border text-[10px] font-medium ${statusBadge.cls}`}
-                    >
-                      {statusBadge.label}
-                    </span>
-
-                    {/* Seek to event time */}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSeekToTime(row.t);
-                        onClose();
-                      }}
-                      title={t.debugSeekTo(row.t.toFixed(2))}
-                      className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-emerald-400 transition shrink-0 cursor-pointer"
-                    >
-                      <Crosshair className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           </div>
 
