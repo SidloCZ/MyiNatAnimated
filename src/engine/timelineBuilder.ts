@@ -1,7 +1,16 @@
 import { InatObservation } from '../types/inat';
 import { TimelineData, TimelinePacingSettings, ObsEvent, SoundCue } from '../types/timeline';
 import { getTaxonVisuals } from '../assets/icons/taxaIcons';
-import { generateCameraKeyframes, calculateDistanceKm, calculateFlightDuration } from './cameraDirector';
+import {
+  generateCameraKeyframes,
+  calculateDistanceKm,
+  calculateFlightDuration,
+  assignSequenceIds,
+  SEQUENCE_MAX_SPAN_KM,
+  SEQUENCE_MAX_TIME_GAP_HOURS,
+  SEQUENCE_RESET_PAUSE_SEC,
+  LOCAL_HOP_CENTER_KM,
+} from './cameraDirector';
 import { filterIsolatedObservations } from '../services/spatialFilter';
 
 export interface TimelineBuilderOptions {
@@ -178,6 +187,17 @@ export function buildTimeline(
   const countSinceLastFlown: Record<string, number> = {};
   let lastAnyIconTime = -1;
 
+  const seqMeta = assignSequenceIds(
+    parsed.map((p) => ({
+      obs: p.obs,
+      coordinates: p.obs.geojson?.coordinates || [15.47, 49.81],
+    })),
+    sequenceType,
+    SEQUENCE_MAX_SPAN_KM,
+    SEQUENCE_MAX_TIME_GAP_HOURS,
+    6.5
+  );
+
   for (let i = 0; i < parsed.length; i++) {
     const { obs } = parsed[i];
     const prev = i > 0 ? parsed[i - 1] : null;
@@ -186,7 +206,7 @@ export function buildTimeline(
     const coords: [number, number] = obs.geojson?.coordinates || [15.47, 49.81];
     const visuals = getTaxonVisuals(obs.taxon?.iconic_taxon_name, obs.taxon);
 
-    // Allocate smooth flight time (>= 6.5 km) or continuous intra-city pan (1.5-6.5 km)
+    // Allocate smooth flight time (>= 6.5 km), continuous intra-city pan (1.5-6.5 km), or sequence reset pause
     if (prev && prev.obs.geojson?.coordinates) {
       const dist = calculateDistanceKm(prev.obs.geojson.coordinates, coords);
       const flightDuration = calculateFlightDuration(dist, flightSpeedMultiplier);
@@ -204,12 +224,24 @@ export function buildTimeline(
           type: 'whoosh',
           gain: Math.round(whooshGain * 100) / 100,
         });
-      } else if (dist >= 1.5) {
-        const panDuration = Math.max(
-          0,
-          (0.45 + dist * 0.14) / Math.max(0.4, flightSpeedMultiplier) - actualStep
-        );
-        currentAnimTime += panDuration;
+      } else {
+        let panDuration = 0;
+        if (dist >= LOCAL_HOP_CENTER_KM) {
+          const targetPanSec =
+            dist < 1.5
+              ? 0.36 + (dist - LOCAL_HOP_CENTER_KM) * 0.35
+              : 0.745 + (dist - 1.5) * 0.17;
+          panDuration = Math.max(
+            0,
+            targetPanSec / Math.max(0.4, flightSpeedMultiplier) - actualStep
+          );
+        }
+        const needsSeqResetPause =
+          !seqMeta[i].timeContinuousFromPrev &&
+          (seqMeta[i - 1].seqLength >= 2 || seqMeta[i].seqLength >= 2);
+        currentAnimTime += needsSeqResetPause
+          ? Math.max(SEQUENCE_RESET_PAUSE_SEC, panDuration)
+          : panDuration;
       }
     }
 
@@ -323,6 +355,7 @@ export function buildTimeline(
     maxZoom: Math.min(16.8, sequenceBaseZoom + 1.15),
     zoomInRate: sequenceZoomRate,
     flightSpeedMultiplier,
+    sequenceType,
   });
 
   return {

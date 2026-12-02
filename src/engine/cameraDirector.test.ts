@@ -6,6 +6,8 @@ import {
   generateCameraKeyframes,
   calculateFlightDuration,
   calculateProgressiveZoomDip,
+  assignSequenceIds,
+  isWithinSequenceTimeWindow,
 } from './cameraDirector';
 import { CameraKeyframe, ObsEvent } from '../types/timeline';
 import { InatObservation } from '../types/inat';
@@ -291,10 +293,15 @@ describe('cameraDirector', () => {
   });
 
   it('adapts zoom and tracks eastward walks cleanly on narrow 9:16 mobile portrait viewports', () => {
-    // 25 steps walking ~8 km eastward (each step ~0.35 km, below the 2.5 km flight threshold)
+    // 25 steps walking ~8 km eastward on the same outing (5 min apart, each step ~0.35 km)
     const observations: InatObservation[] = [];
+    const baseMs = Date.parse('2026-06-01T09:00:00Z');
     for (let i = 0; i < 25; i++) {
-      observations.push(makeObs(500 + i, 14.4 + i * 0.005, 50.08 + Math.sin(i * 0.4) * 0.002, i));
+      const obs = makeObs(500 + i, 14.4 + i * 0.005, 50.08 + Math.sin(i * 0.4) * 0.002, 0);
+      const iso = new Date(baseMs + i * 5 * 60_000).toISOString();
+      obs.time_observed_at = iso;
+      obs.observed_on = iso.slice(0, 10);
+      observations.push(obs);
     }
 
     const tl = buildTimeline(observations, {
@@ -316,5 +323,203 @@ describe('cameraDirector', () => {
       (r) => r.dropScreen.status === 'OFF_SCREEN' || r.dropScreen.status === 'BEHIND_CAMERA'
     );
     expect(offScreen).toHaveLength(0);
+  });
+
+  it('groups sequences by <= 2h time continuity (or same calendar day) and <= 4 km area span', () => {
+    const obsMorning1 = makeObs(1, 14.4, 50.08, 0);
+    obsMorning1.time_observed_at = '2026-06-01T08:00:00Z';
+    obsMorning1.observed_on = '2026-06-01';
+
+    const obsMorning2 = makeObs(2, 14.405, 50.082, 0);
+    obsMorning2.time_observed_at = '2026-06-01T09:30:00Z'; // 1.5 h later, < 1 km
+    obsMorning2.observed_on = '2026-06-01';
+
+    const obsEvening = makeObs(3, 14.406, 50.083, 0);
+    obsEvening.time_observed_at = '2026-06-01T13:00:00Z'; // 3.5 h gap -> new sequence
+    obsEvening.observed_on = '2026-06-01';
+
+    // Date-only observations (no time_observed_at): same day groups, different day splits
+    const obsDateOnlyA1 = makeObs(4, 14.41, 50.085, 1);
+    delete obsDateOnlyA1.time_observed_at;
+    obsDateOnlyA1.observed_on = '2026-06-02';
+
+    const obsDateOnlyA2 = makeObs(5, 14.412, 50.086, 1);
+    delete obsDateOnlyA2.time_observed_at;
+    obsDateOnlyA2.observed_on = '2026-06-02';
+
+    const obsDateOnlyB = makeObs(6, 14.413, 50.086, 2);
+    delete obsDateOnlyB.time_observed_at;
+    obsDateOnlyB.observed_on = '2026-06-03';
+
+    expect(isWithinSequenceTimeWindow(obsMorning1, obsMorning2)).toBe(true);
+    expect(isWithinSequenceTimeWindow(obsMorning2, obsEvening)).toBe(false);
+    expect(isWithinSequenceTimeWindow(obsDateOnlyA1, obsDateOnlyA2)).toBe(true);
+    expect(isWithinSequenceTimeWindow(obsDateOnlyA2, obsDateOnlyB)).toBe(false);
+
+    // Points within 2h that cross > 4 km bounding-box diagonal must split into a new seqId
+    const spread1 = makeObs(7, 14.40, 50.08, 3);
+    spread1.time_observed_at = '2026-06-04T10:00:00Z';
+    const spread2 = makeObs(8, 14.435, 50.08, 3); // ~2.5 km east
+    spread2.time_observed_at = '2026-06-04T10:20:00Z';
+    const spread3 = makeObs(9, 14.47, 50.08, 3); // ~5.0 km from spread1 -> exceeds 4 km limit
+    spread3.time_observed_at = '2026-06-04T10:40:00Z';
+
+    const groups = assignSequenceIds([
+      { obs: obsMorning1, coordinates: obsMorning1.geojson!.coordinates },
+      { obs: obsMorning2, coordinates: obsMorning2.geojson!.coordinates },
+      { obs: obsEvening, coordinates: obsEvening.geojson!.coordinates },
+      { obs: obsDateOnlyA1, coordinates: obsDateOnlyA1.geojson!.coordinates },
+      { obs: obsDateOnlyA2, coordinates: obsDateOnlyA2.geojson!.coordinates },
+      { obs: obsDateOnlyB, coordinates: obsDateOnlyB.geojson!.coordinates },
+      { obs: spread1, coordinates: spread1.geojson!.coordinates },
+      { obs: spread2, coordinates: spread2.geojson!.coordinates },
+      { obs: spread3, coordinates: spread3.geojson!.coordinates },
+    ]);
+
+    expect(groups[0].seqId).toBe(groups[1].seqId);
+    expect(groups[2].seqId).not.toBe(groups[1].seqId);
+    expect(groups[2].timeContinuousFromPrev).toBe(false);
+    expect(groups[3].seqId).toBe(groups[4].seqId);
+    expect(groups[5].seqId).not.toBe(groups[4].seqId);
+    expect(groups[6].seqId).toBe(groups[7].seqId);
+    expect(groups[8].seqId).not.toBe(groups[7].seqId);
+    expect(groups[8].timeContinuousFromPrev).toBe(true);
+  });
+
+  it('pauses briefly and resets zoom smoothly when a new multi-day sequence starts at the same reserve', () => {
+    const observations: InatObservation[] = [];
+    const day1Start = Date.parse('2026-06-01T09:00:00Z');
+    for (let i = 0; i < 12; i++) {
+      const obs = makeObs(800 + i, 14.37 + i * 0.00018, 50.043 + (i % 3) * 0.00008, 0);
+      const iso = new Date(day1Start + i * 4 * 60_000).toISOString();
+      obs.time_observed_at = iso;
+      obs.observed_on = '2026-06-01';
+      observations.push(obs);
+    }
+
+    const day4Start = Date.parse('2026-06-04T09:00:00Z');
+    for (let i = 0; i < 12; i++) {
+      const obs = makeObs(900 + i, 14.3701 + i * 0.00018, 50.0431 + (i % 3) * 0.00008, 3);
+      const iso = new Date(day4Start + i * 4 * 60_000).toISOString();
+      obs.time_observed_at = iso;
+      obs.observed_on = '2026-06-04';
+      observations.push(obs);
+    }
+
+    const tl = buildTimeline(observations, {
+      pointsPerSecond: 2.5,
+      flightSpeedMultiplier: 1.0,
+      sequenceBaseZoom: 14.1,
+      sequenceZoomRate: 0.18,
+      viewportWidth: 1280,
+      viewportHeight: 720,
+    });
+
+    const ev1End = tl.events[11];
+    const ev2Start = tl.events[12];
+    const ev2End = tl.events[23];
+
+    // Breathing pause (~0.5 s + step 0.4 s) between outing 1 and outing 2 at the same location
+    expect(ev2Start.t - ev1End.t).toBeGreaterThanOrEqual(0.4 + 0.5 - 0.01);
+
+    const camOuting1End = interpolateCamera(tl.cameraKeyframes, ev1End.t);
+    const camOuting2Start = interpolateCamera(tl.cameraKeyframes, ev2Start.t);
+    const camOuting2End = interpolateCamera(tl.cameraKeyframes, ev2End.t);
+
+    expect(camOuting1End.zoom).toBeGreaterThan(14.5);
+    expect(camOuting2Start.zoom).toBeLessThanOrEqual(14.2);
+    expect(camOuting2End.zoom).toBeGreaterThan(14.5);
+
+    // Smoothness check across the entire multi-day reset transition (< 0.20 per 50 ms)
+    let prevZoom: number | null = null;
+    for (let t = 0; t <= tl.duration; t += 0.05) {
+      const cam = interpolateCamera(tl.cameraKeyframes, t);
+      if (prevZoom !== null) {
+        expect(Math.abs(cam.zoom - prevZoom)).toBeLessThan(0.20);
+      }
+      prevZoom = cam.zoom;
+    }
+  });
+
+  it('centers camera before dropping local hops and avoids Catmull-Rom slingshot (#471-#474 regression)', () => {
+    const observations: InatObservation[] = [];
+    const baseMs = Date.parse('2026-07-11T10:00:00Z');
+
+    // 10 tight points around [14.4845, 50.7694]
+    for (let i = 0; i < 10; i++) {
+      const obs = makeObs(
+        462 + i,
+        14.4845 + (i % 3) * 0.0002,
+        50.7694 + (i % 2) * 0.0001,
+        10
+      );
+      obs.time_observed_at = new Date(baseMs + i * 2 * 60_000).toISOString();
+      obs.observed_on = '2026-07-11';
+      observations.push(obs);
+    }
+
+    // 2 points 0.92 km NW (reversal before 6.06 km East pan)
+    for (let i = 0; i < 2; i++) {
+      const obs = makeObs(472 + i, 14.47253, 50.77365 + i * 0.00005, 10);
+      obs.time_observed_at = new Date(baseMs + (25 + i) * 60_000).toISOString();
+      obs.observed_on = '2026-07-11';
+      observations.push(obs);
+    }
+
+    // 5 points 6.06 km SE
+    for (let i = 0; i < 5; i++) {
+      const obs = makeObs(474 + i, 14.5556 + i * 0.0002, 50.7591 - i * 0.0001, 10);
+      obs.time_observed_at = new Date(baseMs + (45 + i * 2) * 60_000).toISOString();
+      obs.observed_on = '2026-07-11';
+      observations.push(obs);
+    }
+
+    const tl = buildTimeline(observations, {
+      pointsPerSecond: 6,
+      flightSpeedMultiplier: 1.0,
+      viewportWidth: 1102,
+      viewportHeight: 510,
+    });
+
+    const ev471 = tl.events[9];
+    const ev472 = tl.events[10];
+    const ev473 = tl.events[11];
+    const ev474 = tl.events[12];
+
+    // 0.92 km NW hop must have dedicated pan time >= 0.50 s before #472 drops
+    expect(ev472.t - ev471.t).toBeGreaterThanOrEqual(0.50);
+
+    // Every drop in the window must land within the central zone of 1102x510
+    const analysis = analyzeTimelineWindow({
+      timeline: tl,
+      currentTime: 0,
+      radius: 'all',
+      viewportWidth: 1102,
+      viewportHeight: 510,
+    });
+
+    for (const idx of [9, 10, 11, 12]) {
+      const row = analysis.rows[idx];
+      expect(row.dropScreen.status).toBe('VISIBLE');
+      expect(Math.abs(row.dropScreen.x - 551)).toBeLessThanOrEqual(120);
+      expect(Math.abs(row.dropScreen.y - 255)).toBeLessThanOrEqual(75);
+    }
+
+    // Between #472 and #473, camera must stay centered at ~14.4725 (no East slingshot toward #474)
+    for (let t = ev472.t; t <= ev473.t; t += 0.02) {
+      const cam = interpolateCamera(tl.cameraKeyframes, t);
+      expect(cam.center[0]).toBeLessThan(14.474);
+    }
+
+    // Confirm smooth zoom transitions everywhere (< 0.20 per 50 ms) and unused var check
+    expect(ev474.t).toBeGreaterThan(ev473.t);
+    let prevZoom: number | null = null;
+    for (let t = 0; t <= tl.duration; t += 0.05) {
+      const cam = interpolateCamera(tl.cameraKeyframes, t);
+      if (prevZoom !== null) {
+        expect(Math.abs(cam.zoom - prevZoom)).toBeLessThan(0.20);
+      }
+      prevZoom = cam.zoom;
+    }
   });
 });

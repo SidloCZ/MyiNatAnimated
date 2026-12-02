@@ -1,14 +1,28 @@
+import { InatObservation } from '../types/inat';
 import { CameraKeyframe, ObsEvent } from '../types/timeline';
+
+export const SEQUENCE_MAX_TIME_GAP_HOURS = 2.0;
+export const SEQUENCE_MAX_SPAN_KM = 4.0;
+export const SEQUENCE_RESET_PAUSE_SEC = 0.5;
+export const LOCAL_HOP_CENTER_KM = 0.4;
 
 export interface CameraDirectorConfig {
   minZoom?: number;
   maxZoom?: number;
-  sequenceBaseZoom?: number; // Base zoom level on local sequences (default 14.6)
-  zoomInRate?: number; // Gradual zoom-in rate in levels/s when staying over a sequence (default 0.22)
-  arcFlyDistanceKm?: number; // Threshold distance for arc flights (default 12.0 km)
+  sequenceBaseZoom?: number; // Base zoom level on local sequences (default 14.1)
+  zoomInRate?: number; // Gradual zoom-in rate in levels/s when staying over a sequence (default 0.12)
+  arcFlyDistanceKm?: number; // Threshold distance for arc flights (default 6.5 km)
   viewportWidth?: number; // Map viewport width in CSS px (default 1280)
   viewportHeight?: number; // Map viewport height in CSS px (default 720)
   flightSpeedMultiplier?: number; // Speed multiplier for arc flights (default 1.0)
+  sequenceType?: 'observed' | 'created'; // Timestamp source for sequence detection
+}
+
+export interface SequenceMembership {
+  seqId: number;
+  seqIndex: number;
+  seqLength: number;
+  timeContinuousFromPrev: boolean;
 }
 
 export interface WalkClusterInfo {
@@ -20,13 +34,133 @@ export interface WalkClusterInfo {
 }
 
 /**
- * Detects a sequence of consecutive observations within maxSpanKm (default 5 km).
+ * Checks whether two consecutive observations are continuous in real-world time:
+ * - <= maxGapHours when exact timestamps exist
+ * - same calendar date (YYYY-MM-DD) when exact time_observed_at is missing in 'observed' mode
+ * - true when neither date nor timestamp is present (synthetic test stubs)
+ */
+export function isWithinSequenceTimeWindow(
+  prevObs: InatObservation | undefined,
+  currObs: InatObservation | undefined,
+  sequenceType: 'observed' | 'created' = 'observed',
+  maxGapHours = SEQUENCE_MAX_TIME_GAP_HOURS
+): boolean {
+  if (!prevObs || !currObs) return true;
+
+  const maxGapMs = maxGapHours * 3_600_000;
+
+  if (sequenceType === 'created') {
+    const t1 = prevObs.created_at ? Date.parse(prevObs.created_at) : Number.NaN;
+    const t2 = currObs.created_at ? Date.parse(currObs.created_at) : Number.NaN;
+    if (!Number.isNaN(t1) && !Number.isNaN(t2)) {
+      return Math.abs(t2 - t1) <= maxGapMs;
+    }
+    return true;
+  }
+
+  const rawTime1 = prevObs.time_observed_at?.trim();
+  const rawTime2 = currObs.time_observed_at?.trim();
+  if (rawTime1 && rawTime2) {
+    const t1 = Date.parse(rawTime1);
+    const t2 = Date.parse(rawTime2);
+    if (!Number.isNaN(t1) && !Number.isNaN(t2)) {
+      return Math.abs(t2 - t1) <= maxGapMs;
+    }
+  }
+
+  const d1 = (prevObs.observed_on || prevObs.time_observed_at || '').slice(0, 10);
+  const d2 = (currObs.observed_on || currObs.time_observed_at || '').slice(0, 10);
+  if (d1.length === 10 && d2.length === 10) {
+    return d1 === d2;
+  }
+
+  return true;
+}
+
+/**
+ * Groups consecutive observations into real field sequences constrained by
+ * time continuity (<= maxGapHours) and spatial area (diagonal <= maxSpanKm, step < arcFlyDistanceKm).
+ */
+export function assignSequenceIds(
+  items: { obs?: InatObservation; coordinates: [number, number] }[],
+  sequenceType: 'observed' | 'created' = 'observed',
+  maxSpanKm = SEQUENCE_MAX_SPAN_KM,
+  maxGapHours = SEQUENCE_MAX_TIME_GAP_HOURS,
+  arcFlyDistanceKm = 6.5
+): SequenceMembership[] {
+  if (items.length === 0) return [];
+
+  const result: SequenceMembership[] = new Array(items.length);
+  const seqCounts = new Map<number, number>();
+
+  let currentSeqId = 0;
+  let seqIndex = 0;
+  let minLng = items[0].coordinates[0];
+  let maxLng = items[0].coordinates[0];
+  let minLat = items[0].coordinates[1];
+  let maxLat = items[0].coordinates[1];
+
+  result[0] = {
+    seqId: 0,
+    seqIndex: 0,
+    seqLength: 1,
+    timeContinuousFromPrev: true,
+  };
+  seqCounts.set(0, 1);
+
+  for (let i = 1; i < items.length; i++) {
+    const prevCoord = items[i - 1].coordinates;
+    const coord = items[i].coordinates;
+    const timeOk = isWithinSequenceTimeWindow(items[i - 1].obs, items[i].obs, sequenceType, maxGapHours);
+    const distStep = calculateDistanceKm(prevCoord, coord);
+
+    const testMinLng = Math.min(minLng, coord[0]);
+    const testMaxLng = Math.max(maxLng, coord[0]);
+    const testMinLat = Math.min(minLat, coord[1]);
+    const testMaxLat = Math.max(maxLat, coord[1]);
+    const testSpanKm = calculateDistanceKm([testMinLng, testMinLat], [testMaxLng, testMaxLat]);
+
+    if (timeOk && distStep < arcFlyDistanceKm && testSpanKm <= maxSpanKm) {
+      seqIndex++;
+      minLng = testMinLng;
+      maxLng = testMaxLng;
+      minLat = testMinLat;
+      maxLat = testMaxLat;
+    } else {
+      currentSeqId++;
+      seqIndex = 0;
+      minLng = coord[0];
+      maxLng = coord[0];
+      minLat = coord[1];
+      maxLat = coord[1];
+    }
+
+    result[i] = {
+      seqId: currentSeqId,
+      seqIndex,
+      seqLength: 1,
+      timeContinuousFromPrev: timeOk,
+    };
+    seqCounts.set(currentSeqId, (seqCounts.get(currentSeqId) || 0) + 1);
+  }
+
+  for (let i = 0; i < result.length; i++) {
+    result[i].seqLength = seqCounts.get(result[i].seqId) || 1;
+  }
+
+  return result;
+}
+
+/**
+ * Detects a sequence of consecutive observations within maxSpanKm (default 4 km) and maxGapHours (default 2 h).
  */
 export function detectWalkCluster(
   events: ObsEvent[],
   startIndex = 0,
-  maxSpanKm = 5.0,
-  minCount = 8
+  maxSpanKm = SEQUENCE_MAX_SPAN_KM,
+  minCount = 6,
+  maxGapHours = SEQUENCE_MAX_TIME_GAP_HOURS,
+  sequenceType: 'observed' | 'created' = 'observed'
 ): WalkClusterInfo {
   if (events.length === 0 || startIndex >= events.length) {
     return {
@@ -47,6 +181,10 @@ export function detectWalkCluster(
   let clusterCount = 1;
 
   for (let i = startIndex + 1; i < events.length; i++) {
+    if (!isWithinSequenceTimeWindow(events[i - 1].observation, events[i].observation, sequenceType, maxGapHours)) {
+      break;
+    }
+
     const coord = events[i].coordinates;
     const testMinLng = Math.min(minLng, coord[0]);
     const testMaxLng = Math.max(maxLng, coord[0]);
@@ -273,6 +411,74 @@ function computeLocalSpanComfortZoom(
   );
 }
 
+function computeGlidingTargetAndCoords(
+  recentPoints: { coord: [number, number]; t: number }[],
+  ev: ObsEvent,
+  nextSameSeqEv: ObsEvent | null
+): { desiredCenter: [number, number]; localCoords: [number, number][] } {
+  let weightSum = 0;
+  let sumLng = 0;
+  let sumLat = 0;
+  const lastIdx = recentPoints.length - 1;
+  for (let p = 0; p < recentPoints.length; p++) {
+    const ageSteps = lastIdx - p;
+    const distFromCurrentKm = calculateDistanceKm(recentPoints[p].coord, ev.coordinates);
+    const weight = Math.pow(0.62, ageSteps) * Math.exp(-distFromCurrentKm / 1.5);
+    sumLng += recentPoints[p].coord[0] * weight;
+    sumLat += recentPoints[p].coord[1] * weight;
+    weightSum += weight;
+  }
+
+  if (nextSameSeqEv && calculateDistanceKm(ev.coordinates, nextSameSeqEv.coordinates) < LOCAL_HOP_CENTER_KM) {
+    const lookAheadWeight = 0.20;
+    sumLng += nextSameSeqEv.coordinates[0] * lookAheadWeight;
+    sumLat += nextSameSeqEv.coordinates[1] * lookAheadWeight;
+    weightSum += lookAheadWeight;
+  }
+
+  const desiredCenter: [number, number] = [sumLng / weightSum, sumLat / weightSum];
+  const localCoords: [number, number][] = [ev.coordinates];
+  for (let p = Math.max(0, recentPoints.length - 3); p < recentPoints.length - 1; p++) {
+    if (calculateDistanceKm(recentPoints[p].coord, ev.coordinates) < 2.0) {
+      localCoords.push(recentPoints[p].coord);
+    }
+  }
+
+  return { desiredCenter, localCoords };
+}
+
+function collectSameSeqLookAhead(
+  events: ObsEvent[],
+  seqMeta: SequenceMembership[],
+  startIdx: number,
+  maxAhead = 3,
+  maxDistKm?: number
+): [number, number][] {
+  const coords: [number, number][] = [events[startIdx].coordinates];
+  const seqId = seqMeta[startIdx].seqId;
+  for (let j = startIdx + 1; j < Math.min(events.length, startIdx + 1 + maxAhead); j++) {
+    if (seqMeta[j].seqId !== seqId) break;
+    if (typeof maxDistKm === 'number' && calculateDistanceKm(events[startIdx].coordinates, events[j].coordinates) >= maxDistKm) {
+      break;
+    }
+    coords.push(events[j].coordinates);
+  }
+  return coords;
+}
+
+function computeCenteredArrivalTarget(
+  coord: [number, number],
+  nextCoords: [number, number][]
+): [number, number] {
+  if (nextCoords.length > 1 && calculateDistanceKm(coord, nextCoords[1]) < 0.5) {
+    return [
+      coord[0] * 0.85 + nextCoords[1][0] * 0.15,
+      coord[1] * 0.85 + nextCoords[1][1] * 0.15,
+    ];
+  }
+  return [coord[0], coord[1]];
+}
+
 export function generateCameraKeyframes(
   events: ObsEvent[],
   totalDuration: number,
@@ -286,6 +492,7 @@ export function generateCameraKeyframes(
     arcFlyDistanceKm = 6.5,
     viewportWidth = 1280,
     viewportHeight = 720,
+    sequenceType = 'observed',
   } = config;
 
   if (events.length === 0) {
@@ -294,6 +501,14 @@ export function generateCameraKeyframes(
       { t: totalDuration, center: [15.47, 49.81], zoom: 7, pitch: 0, bearing: 0 },
     ];
   }
+
+  const seqMeta = assignSequenceIds(
+    events.map((e) => ({ obs: e.observation, coordinates: e.coordinates })),
+    sequenceType,
+    SEQUENCE_MAX_SPAN_KM,
+    SEQUENCE_MAX_TIME_GAP_HOURS,
+    arcFlyDistanceKm
+  );
 
   const portraitOffset = computePortraitZoomOffset(viewportWidth, viewportHeight);
   const baseSeqZoom = Math.max(minZoom, sequenceBaseZoom + portraitOffset);
@@ -313,23 +528,8 @@ export function generateCameraKeyframes(
     initialCenter = [events[0].coordinates[0], events[0].coordinates[1]];
     initialZoom = Math.max(minZoom, Math.min(baseSeqZoom, 10.5 + portraitOffset));
   } else {
-    const openingCoords: [number, number][] = [events[0].coordinates];
-    for (let j = 1; j < Math.min(events.length, 4); j++) {
-      if (calculateDistanceKm(events[0].coordinates, events[j].coordinates) < 4.0) {
-        openingCoords.push(events[j].coordinates);
-      } else {
-        break;
-      }
-    }
-
-    if (openingCoords.length > 1 && calculateDistanceKm(events[0].coordinates, openingCoords[1]) < 2.0) {
-      initialCenter = [
-        events[0].coordinates[0] * 0.7 + openingCoords[1][0] * 0.3,
-        events[0].coordinates[1] * 0.7 + openingCoords[1][1] * 0.3,
-      ];
-    } else {
-      initialCenter = [events[0].coordinates[0], events[0].coordinates[1]];
-    }
+    const openingCoords = collectSameSeqLookAhead(events, seqMeta, 0, 3, 4.0);
+    initialCenter = computeCenteredArrivalTarget(events[0].coordinates, openingCoords);
 
     const openingSpanZoom = computeLocalSpanComfortZoom(
       openingCoords,
@@ -339,7 +539,14 @@ export function generateCameraKeyframes(
       minZoom,
       baseSeqZoom
     );
-    const walkInfo = detectWalkCluster(events, 0, 5.0, 8);
+    const walkInfo = detectWalkCluster(
+      events,
+      0,
+      SEQUENCE_MAX_SPAN_KM,
+      6,
+      SEQUENCE_MAX_TIME_GAP_HOURS,
+      sequenceType
+    );
     initialZoom = walkInfo.isWalkCluster
       ? Math.min(openingSpanZoom, Math.max(minZoom, Math.min(baseSeqZoom, walkInfo.recommendedZoom + portraitOffset)))
       : openingSpanZoom;
@@ -351,7 +558,7 @@ export function generateCameraKeyframes(
       viewportWidth,
       viewportHeight,
       20,
-      0.72
+      0.40
     );
   }
 
@@ -376,31 +583,18 @@ export function generateCameraKeyframes(
     const distToPrev = prevEv ? calculateDistanceKm(prevEv.coordinates, ev.coordinates) : 0;
 
     if (prevEv && distToPrev >= arcFlyDistanceKm) {
-      // Long-distance transition (>= 12 km): continuous arc flight landing directly at ev.t
+      // Long-distance transition (>= arcFlyDistanceKm): continuous arc flight landing directly at ev.t
       const flightDuration = Math.max(0.5, ev.t - prevEv.t);
       const flightStart = Math.max(lastKeyframeTime + 0.01, ev.t - flightDuration);
 
       const startCenter: [number, number] = [currentCenter[0], currentCenter[1]];
       const startZoom = currentZoom;
 
-      // Blend target slightly toward immediate next point if in same locality (< 2 km)
-      let targetCenter: [number, number] = [ev.coordinates[0], ev.coordinates[1]];
-      const arrivalCoords: [number, number][] = [ev.coordinates];
-      for (let j = i + 1; j < Math.min(events.length, i + 4); j++) {
-        if (calculateDistanceKm(ev.coordinates, events[j].coordinates) < 3.5) {
-          arrivalCoords.push(events[j].coordinates);
-        } else {
-          break;
-        }
-      }
-      if (arrivalCoords.length > 1 && calculateDistanceKm(ev.coordinates, arrivalCoords[1]) < 1.8) {
-        targetCenter = [
-          ev.coordinates[0] * 0.78 + arrivalCoords[1][0] * 0.22,
-          ev.coordinates[1] * 0.78 + arrivalCoords[1][1] * 0.22,
-        ];
-      }
+      // Blend target slightly toward immediate next point in same sequence if very close (< 0.5 km)
+      const arrivalCoords = collectSameSeqLookAhead(events, seqMeta, i, 3, 3.5);
+      let targetCenter = computeCenteredArrivalTarget(ev.coordinates, arrivalCoords);
 
-      // Arrive at a relaxed base zoom so subsequent points in the area gradually zoom in!
+      // Arrive at a relaxed base zoom so subsequent points in the area gradually zoom in
       const arrivalComfort = computeLocalSpanComfortZoom(
         arrivalCoords,
         targetCenter[1],
@@ -420,7 +614,7 @@ export function generateCameraKeyframes(
         viewportWidth,
         viewportHeight,
         22,
-        0.72
+        0.40
       );
 
       const midBaseZoom = (startZoom + targetZoom) / 2;
@@ -461,95 +655,200 @@ export function generateCameraKeyframes(
       recentPoints.length = 0;
       recentPoints.push({ coord: ev.coordinates, t: ev.t });
     } else {
-      // Intra-sequence tracking: continuous gliding weighted centroid + gradual zoom-in
-
-      // If starting an intra-city pan (>= 1.5 km), ensure a departure keyframe at prevEv.t
-      if (prevEv && distToPrev >= 1.5 && prevEv.t > lastKeyframeTime + 0.02) {
-        keyframes.push({
-          t: prevEv.t,
-          center: [currentCenter[0], currentCenter[1]],
-          zoom: currentZoom,
-          pitch: 22,
-          bearing: 0,
-        });
-        lastKeyframeTime = prevEv.t;
-      }
-
-      // Reset older points if shifting > 2.0 km to another neighborhood in the same city
-      if (distToPrev > 2.0) {
-        recentPoints.length = 0;
-      }
-      recentPoints.push({ coord: ev.coordinates, t: ev.t });
-      if (recentPoints.length > 6) {
-        recentPoints.shift();
-      }
-
+      // Intra-locality handling: sequence reset on time break / area limit, or continuous gliding within active sequence
+      const meta = seqMeta[i];
+      const isSeqResetByTime = i > 0 && !meta.timeContinuousFromPrev;
+      const isSeqResetByArea = i > 0 && meta.timeContinuousFromPrev && meta.seqIndex === 0;
       const timeDelta = prevEv ? Math.max(0.01, ev.t - prevEv.t) : 0.5;
+      const nextSameSeqEv = i + 1 < events.length && seqMeta[i + 1].seqId === meta.seqId ? events[i + 1] : null;
+      let shouldForceEmit = false;
 
-      // Exponentially weighted trailing centroid + subtle look-ahead toward next point
-      let weightSum = 0;
-      let sumLng = 0;
-      let sumLat = 0;
-      const lastIdx = recentPoints.length - 1;
-      for (let p = 0; p < recentPoints.length; p++) {
-        const ageSteps = lastIdx - p;
-        const distFromCurrentKm = calculateDistanceKm(recentPoints[p].coord, ev.coordinates);
-        const weight = Math.pow(0.62, ageSteps) * Math.exp(-distFromCurrentKm / 1.5);
-        sumLng += recentPoints[p].coord[0] * weight;
-        sumLat += recentPoints[p].coord[1] * weight;
-        weightSum += weight;
-      }
-
-      const nextEv = i + 1 < events.length ? events[i + 1] : null;
-      if (nextEv && calculateDistanceKm(ev.coordinates, nextEv.coordinates) < 2.5) {
-        const lookAheadWeight = 0.25;
-        sumLng += nextEv.coordinates[0] * lookAheadWeight;
-        sumLat += nextEv.coordinates[1] * lookAheadWeight;
-        weightSum += lookAheadWeight;
-      }
-
-      const desiredCenter: [number, number] = [sumLng / weightSum, sumLat / weightSum];
-
-      // Compute local comfort zoom over current + immediate recent points within 2.0 km
-      const localCoords: [number, number][] = [ev.coordinates];
-      for (let p = Math.max(0, recentPoints.length - 3); p < recentPoints.length - 1; p++) {
-        if (calculateDistanceKm(recentPoints[p].coord, ev.coordinates) < 2.0) {
-          localCoords.push(recentPoints[p].coord);
+      if (isSeqResetByTime) {
+        if (prevEv && prevEv.t > lastKeyframeTime + 0.02) {
+          keyframes.push({
+            t: prevEv.t,
+            center: [currentCenter[0], currentCenter[1]],
+            zoom: currentZoom,
+            pitch: 22,
+            bearing: 0,
+          });
+          lastKeyframeTime = prevEv.t;
         }
-      }
-      const comfortZoom = computeLocalSpanComfortZoom(
-        localCoords,
-        desiredCenter[1],
-        viewportWidth,
-        viewportHeight,
-        minZoom,
-        ceilingSeqZoom
-      );
 
-      if (distToPrev >= 1.8) {
-        // Gentle, slight dip during a multi-km intra-city pan without breaking glide
-        currentZoom = Math.max(minZoom, Math.min(comfortZoom, currentZoom - 0.35));
-      } else if (comfortZoom >= currentZoom) {
-        // Gradual zoom-in while staying over a tight sequence!
-        currentZoom = Math.min(comfortZoom, currentZoom + zoomInRate * timeDelta);
+        recentPoints.length = 0;
+        recentPoints.push({ coord: ev.coordinates, t: ev.t });
+
+        const openingCoords = collectSameSeqLookAhead(events, seqMeta, i, 3);
+        const desiredCenter = computeCenteredArrivalTarget(ev.coordinates, openingCoords);
+
+        const targetResetZoom = computeLocalSpanComfortZoom(
+          openingCoords,
+          desiredCenter[1],
+          viewportWidth,
+          viewportHeight,
+          minZoom,
+          baseSeqZoom
+        );
+
+        const diff = targetResetZoom - currentZoom;
+        const maxDelta = 1.8 * timeDelta;
+        currentZoom =
+          Math.abs(diff) <= maxDelta
+            ? targetResetZoom
+            : currentZoom + Math.sign(diff) * maxDelta;
+
+        currentCenter = clampCenterToKeepCoordVisible(
+          desiredCenter,
+          currentZoom,
+          ev.coordinates,
+          viewportWidth,
+          viewportHeight,
+          22,
+          0.40
+        );
+        shouldForceEmit = true;
+      } else if (isSeqResetByArea && distToPrev >= LOCAL_HOP_CENTER_KM) {
+        if (prevEv && prevEv.t > lastKeyframeTime + 0.02) {
+          keyframes.push({
+            t: prevEv.t,
+            center: [currentCenter[0], currentCenter[1]],
+            zoom: currentZoom,
+            pitch: 22,
+            bearing: 0,
+          });
+          lastKeyframeTime = prevEv.t;
+        }
+
+        recentPoints.length = 0;
+        recentPoints.push({ coord: ev.coordinates, t: ev.t });
+
+        const openingCoords = collectSameSeqLookAhead(events, seqMeta, i, 3);
+        const desiredCenter = computeCenteredArrivalTarget(ev.coordinates, openingCoords);
+
+        const targetResetZoom = computeLocalSpanComfortZoom(
+          openingCoords,
+          desiredCenter[1],
+          viewportWidth,
+          viewportHeight,
+          minZoom,
+          Math.max(minZoom, baseSeqZoom - 0.15)
+        );
+
+        const diff = targetResetZoom - currentZoom;
+        const maxDelta = 1.8 * timeDelta;
+        currentZoom =
+          Math.abs(diff) <= maxDelta
+            ? targetResetZoom
+            : currentZoom + Math.sign(diff) * maxDelta;
+
+        currentCenter = clampCenterToKeepCoordVisible(
+          desiredCenter,
+          currentZoom,
+          ev.coordinates,
+          viewportWidth,
+          viewportHeight,
+          22,
+          0.40
+        );
+        shouldForceEmit = true;
+      } else if (!isSeqResetByArea && distToPrev >= LOCAL_HOP_CENTER_KM) {
+        // Local hop (>= 0.40 km) within same sequence: emit departure keyframe, clear stale centroid, center over new drop
+        if (prevEv && prevEv.t > lastKeyframeTime + 0.02) {
+          keyframes.push({
+            t: prevEv.t,
+            center: [currentCenter[0], currentCenter[1]],
+            zoom: currentZoom,
+            pitch: 22,
+            bearing: 0,
+          });
+          lastKeyframeTime = prevEv.t;
+        }
+
+        recentPoints.length = 0;
+        recentPoints.push({ coord: ev.coordinates, t: ev.t });
+
+        const desiredCenter: [number, number] =
+          nextSameSeqEv && calculateDistanceKm(ev.coordinates, nextSameSeqEv.coordinates) < LOCAL_HOP_CENTER_KM
+            ? [
+                ev.coordinates[0] * 0.85 + nextSameSeqEv.coordinates[0] * 0.15,
+                ev.coordinates[1] * 0.85 + nextSameSeqEv.coordinates[1] * 0.15,
+              ]
+            : [ev.coordinates[0], ev.coordinates[1]];
+
+        const seqCeiling = meta.seqLength === 1 ? baseSeqZoom : ceilingSeqZoom;
+        const comfortZoom = computeLocalSpanComfortZoom(
+          [ev.coordinates],
+          desiredCenter[1],
+          viewportWidth,
+          viewportHeight,
+          minZoom,
+          seqCeiling
+        );
+
+        if (distToPrev >= 1.8) {
+          currentZoom = Math.max(minZoom, Math.min(comfortZoom, currentZoom - 0.35));
+        } else if (comfortZoom >= currentZoom && meta.seqIndex > 0) {
+          currentZoom = Math.min(comfortZoom, currentZoom + zoomInRate * timeDelta);
+        } else if (comfortZoom < currentZoom) {
+          currentZoom = Math.max(comfortZoom, currentZoom - 1.15 * timeDelta);
+        }
+
+        currentCenter = clampCenterToKeepCoordVisible(
+          desiredCenter,
+          currentZoom,
+          ev.coordinates,
+          viewportWidth,
+          viewportHeight,
+          22,
+          0.40
+        );
+        shouldForceEmit = true;
       } else {
-        // Calm, gradual zoom-out when points spread across a wider path
-        currentZoom = Math.max(comfortZoom, currentZoom - 1.15 * timeDelta);
-      }
+        recentPoints.push({ coord: ev.coordinates, t: ev.t });
+        if (recentPoints.length > 6) {
+          recentPoints.shift();
+        }
 
-      currentCenter = clampCenterToKeepCoordVisible(
-        desiredCenter,
-        currentZoom,
-        ev.coordinates,
-        viewportWidth,
-        viewportHeight,
-        22,
-        0.74
-      );
+        const { desiredCenter, localCoords } = computeGlidingTargetAndCoords(
+          recentPoints,
+          ev,
+          nextSameSeqEv
+        );
+
+        const seqCeiling = isSeqResetByArea || meta.seqLength === 1 ? baseSeqZoom : ceilingSeqZoom;
+        const comfortZoom = computeLocalSpanComfortZoom(
+          localCoords,
+          desiredCenter[1],
+          viewportWidth,
+          viewportHeight,
+          minZoom,
+          seqCeiling
+        );
+
+        if (isSeqResetByArea) {
+          // Gentle continuous easing when crossing 4.0 km walk boundary without big step
+          currentZoom = Math.max(Math.min(comfortZoom, baseSeqZoom), currentZoom - 0.6 * timeDelta);
+        } else if (comfortZoom >= currentZoom && meta.seqIndex > 0) {
+          currentZoom = Math.min(comfortZoom, currentZoom + zoomInRate * timeDelta);
+        } else if (comfortZoom < currentZoom) {
+          currentZoom = Math.max(comfortZoom, currentZoom - 1.15 * timeDelta);
+        }
+
+        currentCenter = clampCenterToKeepCoordVisible(
+          desiredCenter,
+          currentZoom,
+          ev.coordinates,
+          viewportWidth,
+          viewportHeight,
+          22,
+          0.40
+        );
+      }
 
       const shouldEmit =
+        shouldForceEmit ||
         ev.t - lastKeyframeTime >= 0.28 ||
-        distToPrev >= 1.5 ||
+        distToPrev >= LOCAL_HOP_CENTER_KM ||
         ev.isHighlight ||
         i === events.length - 1;
 
@@ -659,8 +958,18 @@ export function interpolateCamera(keyframes: CameraKeyframe[], t: number): Camer
   if (idx > 0 && !keyframes[idx - 1].flight && h >= 0.04) {
     const dtPrev = k2.t - keyframes[idx - 1].t;
     if (dtPrev > 0.04) {
-      v1Lng = ((k2.center[0] - keyframes[idx - 1].center[0]) / dtPrev) * centerTension;
-      v1Lat = ((k2.center[1] - keyframes[idx - 1].center[1]) / dtPrev) * centerTension;
+      v1Lng = clampMonotoneTangent(
+        k1.center[0],
+        k2.center[0],
+        ((k2.center[0] - keyframes[idx - 1].center[0]) / dtPrev) * centerTension,
+        h
+      );
+      v1Lat = clampMonotoneTangent(
+        k1.center[1],
+        k2.center[1],
+        ((k2.center[1] - keyframes[idx - 1].center[1]) / dtPrev) * centerTension,
+        h
+      );
       v1Zoom = clampMonotoneTangent(
         k1.zoom,
         k2.zoom,
@@ -683,8 +992,18 @@ export function interpolateCamera(keyframes: CameraKeyframe[], t: number): Camer
   if (idx + 2 < keyframes.length && !k2.flight && h >= 0.04) {
     const dtNext = keyframes[idx + 2].t - k1.t;
     if (dtNext > 0.04) {
-      v2Lng = ((keyframes[idx + 2].center[0] - k1.center[0]) / dtNext) * centerTension;
-      v2Lat = ((keyframes[idx + 2].center[1] - k1.center[1]) / dtNext) * centerTension;
+      v2Lng = clampMonotoneTangent(
+        k1.center[0],
+        k2.center[0],
+        ((keyframes[idx + 2].center[0] - k1.center[0]) / dtNext) * centerTension,
+        h
+      );
+      v2Lat = clampMonotoneTangent(
+        k1.center[1],
+        k2.center[1],
+        ((keyframes[idx + 2].center[1] - k1.center[1]) / dtNext) * centerTension,
+        h
+      );
       v2Zoom = clampMonotoneTangent(
         k1.zoom,
         k2.zoom,

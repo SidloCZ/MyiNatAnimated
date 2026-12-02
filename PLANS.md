@@ -38,3 +38,14 @@ Implementace probíhá postupně krok za krokem s průběžnou kontrolou a pot
 - [ ] **Výběr jednotlivého dne i rozsahu dnů z nahraných dat:** Umožnit kliknutím v kalendáři vybrat jeden den nebo souvislé období (podobně jako na úvodní stránce) a tlačítkem výběr resetovat zpět na celý nahraný dataset; animace, kamera i statistiky se okamžitě přepočítají pouze pro vybraný podmnožinový rozsah bez nového dotazování API.
 - [ ] **Omezení rozsahu přímo na časové ose:** Přidat pod časovou osu v ovládacím panelu tlačítko pro nastavení výřezu na ose (`src/components/TimelineScrubber.tsx`, `src/components/Player.tsx`), které zobrazí posuvné hraniční úchyty začátku a konce rozsahu (včetně možnosti rychlého zrušení omezení).
 - [ ] **Synchronizace kalendáře, časové osy a exportu:** Obousměrně sladit omezení rozsahu s přehráváním a zajistit, aby export do MP4/GIF vyrenderoval přesně vybraný výřez.
+
+## Krok 8 – Oprava highlight karty atd
+
+- [ ] **Zlepšení čitelnosti:** Zvětšit malý text a zlepšit kontrast textu karty.
+- [ ] **Paměť:** Ať si to v localstorage pamatuje jaký typ mapy byl naposledy použit.
+- [ ] **Zvuky:** Přidat 2 další sety zvuků. Každý set ať má nějakou ideologii. Jeden set ať má zvuky podle spukiny organizmů, co se přidává na mapu.
+- [ ] **Přejmenování:** ať se tlačítko Pacing přejmenuje na Settings.
+
+## Krok 9 – Přeskočení překrývajících se bodů
+
+- [ ] **Nová tempo možnost:** Před implementací všech těchto kroků, tak mám pocit, že pokud se body moc překrývaly, tak byly přeskočeny a místo všech se ukázal jen jeden a až pak další víc vzdáelný - co se překrývá je podle úrovně přiblížení. Do tlačítka tempo přidej toggle kterým se zapne to zkombinování. 
