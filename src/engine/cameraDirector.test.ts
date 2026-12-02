@@ -8,6 +8,7 @@ import {
   calculateProgressiveZoomDip,
   assignSequenceIds,
   isWithinSequenceTimeWindow,
+  NON_SEQUENCE_ZOOM,
 } from './cameraDirector';
 import { CameraKeyframe, ObsEvent } from '../types/timeline';
 import { InatObservation } from '../types/inat';
@@ -520,6 +521,146 @@ describe('cameraDirector', () => {
         expect(Math.abs(cam.zoom - prevZoom)).toBeLessThan(0.20);
       }
       prevZoom = cam.zoom;
+    }
+  });
+
+  it('applies high sequenceBaseZoom (16.4) dynamically before sequence entry while keeping isolated points and mid-flights calm', () => {
+    const observations: InatObservation[] = [];
+    const baseMs = Date.parse('2026-07-05T08:00:00Z');
+
+    // Sequence A: 12 tight points around [14.40, 50.08]
+    for (let i = 0; i < 12; i++) {
+      const obs = makeObs(
+        2000 + i,
+        14.40 + (i % 4) * 0.00012,
+        50.08 + Math.floor(i / 4) * 0.0001,
+        0
+      );
+      obs.time_observed_at = new Date(baseMs + i * 3 * 60_000).toISOString();
+      obs.observed_on = '2026-07-05';
+      observations.push(obs);
+    }
+
+    // Isolated Point B: ~18 km east at [14.65, 50.08]
+    const obsB = makeObs(2100, 14.65, 50.08, 0);
+    obsB.time_observed_at = new Date(baseMs + 90 * 60_000).toISOString();
+    obsB.observed_on = '2026-07-05';
+    observations.push(obsB);
+
+    // Sequence C: 14 tight points ~22 km ENE at [14.95, 50.10]
+    for (let i = 0; i < 14; i++) {
+      const obs = makeObs(
+        2200 + i,
+        14.95 + (i % 4) * 0.00012,
+        50.10 + Math.floor(i / 4) * 0.0001,
+        0
+      );
+      obs.time_observed_at = new Date(baseMs + (150 + i * 3) * 60_000).toISOString();
+      obs.observed_on = '2026-07-05';
+      observations.push(obs);
+    }
+
+    // Sequence D: 8 tight points ~20 km SE at [15.18, 50.00]
+    for (let i = 0; i < 8; i++) {
+      const obs = makeObs(
+        2300 + i,
+        15.18 + (i % 4) * 0.00012,
+        50.00 + Math.floor(i / 4) * 0.0001,
+        0
+      );
+      obs.time_observed_at = new Date(baseMs + (240 + i * 3) * 60_000).toISOString();
+      obs.observed_on = '2026-07-05';
+      observations.push(obs);
+    }
+
+    const tlHigh = buildTimeline(observations, {
+      pointsPerSecond: 4,
+      flightSpeedMultiplier: 1.0,
+      sequenceBaseZoom: 16.4,
+      sequenceZoomRate: 0.12,
+      viewportWidth: 1280,
+      viewportHeight: 720,
+    });
+
+    const tlModerate = buildTimeline(observations, {
+      pointsPerSecond: 4,
+      flightSpeedMultiplier: 1.0,
+      sequenceBaseZoom: 13.8,
+      sequenceZoomRate: 0.12,
+      viewportWidth: 1280,
+      viewportHeight: 720,
+    });
+
+    const evAStart = tlHigh.events[0];
+    const evAEnd = tlHigh.events[11];
+    const evB = tlHigh.events[12];
+    const evCStart = tlHigh.events[13];
+    const evC5 = tlHigh.events[18];
+    const evCEnd = tlHigh.events[26];
+    const evDStart = tlHigh.events[27];
+
+    // 1. Sequence A starts already zoomed to >= 16.2 (no aggressive dive after start)
+    const camAStart = interpolateCamera(tlHigh.cameraKeyframes, evAStart.t);
+    const camAEnd = interpolateCamera(tlHigh.cameraKeyframes, evAEnd.t);
+    expect(camAStart.zoom).toBeGreaterThanOrEqual(16.2);
+    expect(camAEnd.zoom).toBeGreaterThanOrEqual(16.2);
+
+    // 2. Flight A->B pulls out below calm non-sequence zoom and lands on isolated point B near NON_SEQUENCE_ZOOM (13.4)
+    const camFlightABMid = interpolateCamera(tlHigh.cameraKeyframes, (evAEnd.t + evB.t) / 2);
+    const camBHigh = interpolateCamera(tlHigh.cameraKeyframes, evB.t);
+    const camBModerate = interpolateCamera(tlModerate.cameraKeyframes, tlModerate.events[12].t);
+    expect(camFlightABMid.zoom).toBeLessThan(13.6);
+    expect(camBHigh.zoom).toBeLessThanOrEqual(NON_SEQUENCE_ZOOM + 0.2);
+    expect(Math.abs(camBHigh.zoom - camBModerate.zoom)).toBeLessThanOrEqual(0.05);
+
+    // 3. Flight isolated B->sequence C stays calm mid-flight (<= 13.8) and arrives ALREADY at >= 16.2 before C drops
+    const camFlightBCMid = interpolateCamera(tlHigh.cameraKeyframes, (evB.t + evCStart.t) / 2);
+    const camCStart = interpolateCamera(tlHigh.cameraKeyframes, evCStart.t);
+    const camC5 = interpolateCamera(tlHigh.cameraKeyframes, evC5.t);
+    const camCEnd = interpolateCamera(tlHigh.cameraKeyframes, evCEnd.t);
+    expect(camFlightBCMid.zoom).toBeLessThanOrEqual(13.8);
+    expect(camCStart.zoom).toBeGreaterThanOrEqual(16.2);
+    // Gentle progression over the opening points of Sequence C (<= 0.35 over first 6 points, no dive)
+    expect(Math.abs(camC5.zoom - camCStart.zoom)).toBeLessThanOrEqual(0.35);
+    expect(camCEnd.zoom).toBeGreaterThanOrEqual(16.2);
+
+    // 4. Flight sequence C->sequence D pulls out cleanly mid-flight (< 14.3) and swoops in to >= 16.2 before D begins
+    const camFlightCDMid = interpolateCamera(tlHigh.cameraKeyframes, (evCEnd.t + evDStart.t) / 2);
+    const camDStart = interpolateCamera(tlHigh.cameraKeyframes, evDStart.t);
+    expect(camFlightCDMid.zoom).toBeLessThan(14.3);
+    expect(camDStart.zoom).toBeGreaterThanOrEqual(16.2);
+
+    // 5. Smoothness (< 0.20 per 50 ms) at both 1.0x and 2.0x flight speeds and zero off-screen drops
+    const tlFast = buildTimeline(observations, {
+      pointsPerSecond: 4,
+      flightSpeedMultiplier: 2.0,
+      sequenceBaseZoom: 16.4,
+      sequenceZoomRate: 0.12,
+      viewportWidth: 1280,
+      viewportHeight: 720,
+    });
+
+    for (const tl of [tlHigh, tlFast]) {
+      let prevZoom: number | null = null;
+      for (let t = 0; t <= tl.duration; t += 0.05) {
+        const cam = interpolateCamera(tl.cameraKeyframes, t);
+        if (prevZoom !== null) {
+          expect(Math.abs(cam.zoom - prevZoom)).toBeLessThan(0.20);
+        }
+        prevZoom = cam.zoom;
+      }
+
+      const analysis = analyzeTimelineWindow({
+        timeline: tl,
+        currentTime: 0,
+        radius: 'all',
+        viewportWidth: 1280,
+        viewportHeight: 720,
+      });
+      const offScreen = analysis.rows.filter(
+        (r) => r.dropScreen.status === 'OFF_SCREEN' || r.dropScreen.status === 'BEHIND_CAMERA'
+      );
+      expect(offScreen).toHaveLength(0);
     }
   });
 });

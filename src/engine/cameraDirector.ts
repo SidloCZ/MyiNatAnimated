@@ -5,6 +5,9 @@ export const SEQUENCE_MAX_TIME_GAP_HOURS = 2.0;
 export const SEQUENCE_MAX_SPAN_KM = 4.0;
 export const SEQUENCE_RESET_PAUSE_SEC = 0.5;
 export const LOCAL_HOP_CENTER_KM = 0.4;
+export const NON_SEQUENCE_ZOOM = 13.4;
+export const SEQUENCE_TRANSITION_ZOOM_RATE = 1.6;
+export const IN_SEQUENCE_CATCHUP_ZOOM_RATE = 0.8;
 
 export interface CameraDirectorConfig {
   minZoom?: number;
@@ -466,6 +469,47 @@ function collectSameSeqLookAhead(
   return coords;
 }
 
+function stepZoomToward(
+  current: number,
+  target: number,
+  ratePerSec: number,
+  dt: number
+): number {
+  const diff = target - current;
+  const maxStep = ratePerSec * dt;
+  return Math.abs(diff) <= maxStep ? target : current + Math.sign(diff) * maxStep;
+}
+
+function advanceSequenceZoom(
+  currentZoom: number,
+  comfortZoom: number,
+  baseSeqZoom: number,
+  hasReachedBase: boolean,
+  zoomInRate: number,
+  dt: number
+): { zoom: number; reachedBase: boolean } {
+  const entryTarget = Math.min(comfortZoom, baseSeqZoom);
+  if (currentZoom < entryTarget) {
+    const zoom = stepZoomToward(currentZoom, entryTarget, IN_SEQUENCE_CATCHUP_ZOOM_RATE, dt);
+    return {
+      zoom,
+      reachedBase: hasReachedBase || Math.abs(zoom - baseSeqZoom) < 0.02,
+    };
+  }
+  if (!hasReachedBase && currentZoom > entryTarget) {
+    const zoom = stepZoomToward(currentZoom, entryTarget, IN_SEQUENCE_CATCHUP_ZOOM_RATE, dt);
+    return {
+      zoom,
+      reachedBase: zoom <= entryTarget + 0.001,
+    };
+  }
+  const zoom =
+    comfortZoom >= currentZoom
+      ? Math.min(comfortZoom, currentZoom + zoomInRate * dt)
+      : Math.max(comfortZoom, currentZoom - 1.15 * dt);
+  return { zoom, reachedBase: true };
+}
+
 function computeCenteredArrivalTarget(
   coord: [number, number],
   nextCoords: [number, number][]
@@ -511,27 +555,32 @@ export function generateCameraKeyframes(
   );
 
   const portraitOffset = computePortraitZoomOffset(viewportWidth, viewportHeight);
+  const nonSeqZoom = Math.max(minZoom, NON_SEQUENCE_ZOOM + portraitOffset);
   const baseSeqZoom = Math.max(minZoom, sequenceBaseZoom + portraitOffset);
   const ceilingSeqZoom = Math.max(baseSeqZoom, Math.min(17.5, maxZoom + portraitOffset));
 
   const keyframes: CameraKeyframe[] = [];
 
-  // Initial framing: scattered start point uses regional 10.5, sequence glides smoothly from start
+  // Initial framing: scattered/isolated start stays at calm regional zoom; sequence glides from start
   const startsWithJump =
     events.length > 1 &&
     calculateDistanceKm(events[0].coordinates, events[1].coordinates) >= arcFlyDistanceKm;
+  const isStartSequence = seqMeta[0].seqLength >= 2;
 
   let initialCenter: [number, number];
   let initialZoom: number;
 
   if (startsWithJump) {
     initialCenter = [events[0].coordinates[0], events[0].coordinates[1]];
-    initialZoom = Math.max(minZoom, Math.min(baseSeqZoom, 10.5 + portraitOffset));
+    initialZoom = Math.max(minZoom, 10.5 + portraitOffset);
+  } else if (!isStartSequence) {
+    initialCenter = [events[0].coordinates[0], events[0].coordinates[1]];
+    initialZoom = nonSeqZoom;
   } else {
-    const openingCoords = collectSameSeqLookAhead(events, seqMeta, 0, 3, 4.0);
+    const openingCoords = collectSameSeqLookAhead(events, seqMeta, 0, 3, 0.8);
     initialCenter = computeCenteredArrivalTarget(events[0].coordinates, openingCoords);
 
-    const openingSpanZoom = computeLocalSpanComfortZoom(
+    initialZoom = computeLocalSpanComfortZoom(
       openingCoords,
       initialCenter[1],
       viewportWidth,
@@ -539,17 +588,6 @@ export function generateCameraKeyframes(
       minZoom,
       baseSeqZoom
     );
-    const walkInfo = detectWalkCluster(
-      events,
-      0,
-      SEQUENCE_MAX_SPAN_KM,
-      6,
-      SEQUENCE_MAX_TIME_GAP_HOURS,
-      sequenceType
-    );
-    initialZoom = walkInfo.isWalkCluster
-      ? Math.min(openingSpanZoom, Math.max(minZoom, Math.min(baseSeqZoom, walkInfo.recommendedZoom + portraitOffset)))
-      : openingSpanZoom;
 
     initialCenter = clampCenterToKeepCoordVisible(
       initialCenter,
@@ -573,6 +611,7 @@ export function generateCameraKeyframes(
   let currentCenter: [number, number] = [initialCenter[0], initialCenter[1]];
   let currentZoom = initialZoom;
   let lastKeyframeTime = 0;
+  let hasReachedSeqBaseZoom = isStartSequence && Math.abs(initialZoom - baseSeqZoom) < 0.05;
 
   // Rolling trailing point buffer for continuous gliding centroid motion
   const recentPoints: { coord: [number, number]; t: number }[] = [];
@@ -583,7 +622,7 @@ export function generateCameraKeyframes(
     const distToPrev = prevEv ? calculateDistanceKm(prevEv.coordinates, ev.coordinates) : 0;
 
     if (prevEv && distToPrev >= arcFlyDistanceKm) {
-      // Long-distance transition (>= arcFlyDistanceKm): continuous arc flight landing directly at ev.t
+      // Long-distance transition (>= arcFlyDistanceKm): continuous arc flight landing at calm nonSeqZoom
       const flightDuration = Math.max(0.5, ev.t - prevEv.t);
       const flightStart = Math.max(lastKeyframeTime + 0.01, ev.t - flightDuration);
 
@@ -591,21 +630,27 @@ export function generateCameraKeyframes(
       const startZoom = currentZoom;
 
       // Blend target slightly toward immediate next point in same sequence if very close (< 0.5 km)
-      const arrivalCoords = collectSameSeqLookAhead(events, seqMeta, i, 3, 3.5);
+      const arrivesAtSequence = seqMeta[i].seqLength >= 2;
+      const arrivalCoords = collectSameSeqLookAhead(events, seqMeta, i, 3, 0.8);
       let targetCenter = computeCenteredArrivalTarget(ev.coordinates, arrivalCoords);
 
-      // Arrive at a relaxed base zoom so subsequent points in the area gradually zoom in
-      const arrivalComfort = computeLocalSpanComfortZoom(
-        arrivalCoords,
-        targetCenter[1],
-        viewportWidth,
-        viewportHeight,
-        minZoom,
-        Math.max(minZoom, baseSeqZoom - 0.3)
-      );
-      const targetZoom = arrivalCoords.length === 1
-        ? Math.max(minZoom, Math.min(baseSeqZoom - 0.5, 13.4 + portraitOffset))
-        : arrivalComfort;
+      // Sequence flights swoop dynamically to sequenceBaseZoom before point 1; isolated flights land at nonSeqZoom
+      const rawTargetZoom = arrivesAtSequence
+        ? computeLocalSpanComfortZoom(
+            arrivalCoords,
+            targetCenter[1],
+            viewportWidth,
+            viewportHeight,
+            minZoom,
+            baseSeqZoom
+          )
+        : nonSeqZoom;
+      // Guard extreme flight speeds (e.g., 2.5x) so baseZoom smootherstep slope stays < 3.75 lvls/s
+      const maxFlightDelta = 1.95 * flightDuration;
+      const targetZoom =
+        Math.abs(rawTargetZoom - startZoom) <= maxFlightDelta
+          ? rawTargetZoom
+          : startZoom + Math.sign(rawTargetZoom - startZoom) * maxFlightDelta;
 
       targetCenter = clampCenterToKeepCoordVisible(
         targetCenter,
@@ -618,11 +663,14 @@ export function generateCameraKeyframes(
       );
 
       const midBaseZoom = (startZoom + targetZoom) / 2;
-      const rawDip = calculateProgressiveZoomDip(distToPrev, midBaseZoom, minZoom);
-      // Cap zoomDip so max 50 ms frame step stays strictly < 0.19 zoom levels
+      const flightRefZoom = Math.min(nonSeqZoom, midBaseZoom);
+      const refDip = calculateProgressiveZoomDip(distToPrev, flightRefZoom, minZoom);
+      const desiredMidZoom = Math.max(minZoom, flightRefZoom - refDip);
+      const rawDip = Math.max(0.2, midBaseZoom - desiredMidZoom);
+      // Cap zoomDip so combined smootherstep + bell slope stays < 3.70 lvls/s (< 0.19 per 50 ms)
       const maxSmoothDip = Math.max(
-        0.2,
-        (3.75 * flightDuration - 0.85 * Math.abs(targetZoom - startZoom)) / 3.08
+        0.05,
+        (3.70 * flightDuration - 1.35 * Math.abs(targetZoom - startZoom)) / 3.08
       );
       const zoomDip = Math.min(rawDip, maxSmoothDip);
 
@@ -652,11 +700,14 @@ export function generateCameraKeyframes(
       currentCenter = targetCenter;
       currentZoom = targetZoom;
       lastKeyframeTime = ev.t;
+      hasReachedSeqBaseZoom =
+        arrivesAtSequence && Math.abs(targetZoom - baseSeqZoom) < 0.05;
       recentPoints.length = 0;
       recentPoints.push({ coord: ev.coordinates, t: ev.t });
     } else {
       // Intra-locality handling: sequence reset on time break / area limit, or continuous gliding within active sequence
       const meta = seqMeta[i];
+      const isSequence = meta.seqLength >= 2;
       const isSeqResetByTime = i > 0 && !meta.timeContinuousFromPrev;
       const isSeqResetByArea = i > 0 && meta.timeContinuousFromPrev && meta.seqIndex === 0;
       const timeDelta = prevEv ? Math.max(0.01, ev.t - prevEv.t) : 0.5;
@@ -678,24 +729,27 @@ export function generateCameraKeyframes(
         recentPoints.length = 0;
         recentPoints.push({ coord: ev.coordinates, t: ev.t });
 
-        const openingCoords = collectSameSeqLookAhead(events, seqMeta, i, 3);
+        const openingCoords = collectSameSeqLookAhead(events, seqMeta, i, 3, 0.8);
         const desiredCenter = computeCenteredArrivalTarget(ev.coordinates, openingCoords);
 
-        const targetResetZoom = computeLocalSpanComfortZoom(
-          openingCoords,
-          desiredCenter[1],
-          viewportWidth,
-          viewportHeight,
-          minZoom,
-          baseSeqZoom
-        );
+        const targetResetZoom = isSequence
+          ? computeLocalSpanComfortZoom(
+              openingCoords,
+              desiredCenter[1],
+              viewportWidth,
+              viewportHeight,
+              minZoom,
+              baseSeqZoom
+            )
+          : nonSeqZoom;
 
-        const diff = targetResetZoom - currentZoom;
-        const maxDelta = 1.8 * timeDelta;
-        currentZoom =
-          Math.abs(diff) <= maxDelta
-            ? targetResetZoom
-            : currentZoom + Math.sign(diff) * maxDelta;
+        currentZoom = stepZoomToward(
+          currentZoom,
+          targetResetZoom,
+          SEQUENCE_TRANSITION_ZOOM_RATE,
+          timeDelta
+        );
+        hasReachedSeqBaseZoom = isSequence && Math.abs(currentZoom - baseSeqZoom) < 0.05;
 
         currentCenter = clampCenterToKeepCoordVisible(
           desiredCenter,
@@ -722,24 +776,27 @@ export function generateCameraKeyframes(
         recentPoints.length = 0;
         recentPoints.push({ coord: ev.coordinates, t: ev.t });
 
-        const openingCoords = collectSameSeqLookAhead(events, seqMeta, i, 3);
+        const openingCoords = collectSameSeqLookAhead(events, seqMeta, i, 3, 0.8);
         const desiredCenter = computeCenteredArrivalTarget(ev.coordinates, openingCoords);
 
-        const targetResetZoom = computeLocalSpanComfortZoom(
-          openingCoords,
-          desiredCenter[1],
-          viewportWidth,
-          viewportHeight,
-          minZoom,
-          Math.max(minZoom, baseSeqZoom - 0.15)
-        );
+        const targetResetZoom = isSequence
+          ? computeLocalSpanComfortZoom(
+              openingCoords,
+              desiredCenter[1],
+              viewportWidth,
+              viewportHeight,
+              minZoom,
+              baseSeqZoom
+            )
+          : nonSeqZoom;
 
-        const diff = targetResetZoom - currentZoom;
-        const maxDelta = 1.8 * timeDelta;
-        currentZoom =
-          Math.abs(diff) <= maxDelta
-            ? targetResetZoom
-            : currentZoom + Math.sign(diff) * maxDelta;
+        currentZoom = stepZoomToward(
+          currentZoom,
+          targetResetZoom,
+          SEQUENCE_TRANSITION_ZOOM_RATE,
+          timeDelta
+        );
+        hasReachedSeqBaseZoom = isSequence && Math.abs(currentZoom - baseSeqZoom) < 0.05;
 
         currentCenter = clampCenterToKeepCoordVisible(
           desiredCenter,
@@ -775,7 +832,7 @@ export function generateCameraKeyframes(
               ]
             : [ev.coordinates[0], ev.coordinates[1]];
 
-        const seqCeiling = meta.seqLength === 1 ? baseSeqZoom : ceilingSeqZoom;
+        const seqCeiling = isSequence ? ceilingSeqZoom : nonSeqZoom;
         const comfortZoom = computeLocalSpanComfortZoom(
           [ev.coordinates],
           desiredCenter[1],
@@ -785,12 +842,33 @@ export function generateCameraKeyframes(
           seqCeiling
         );
 
-        if (distToPrev >= 1.8) {
-          currentZoom = Math.max(minZoom, Math.min(comfortZoom, currentZoom - 0.35));
-        } else if (comfortZoom >= currentZoom && meta.seqIndex > 0) {
-          currentZoom = Math.min(comfortZoom, currentZoom + zoomInRate * timeDelta);
-        } else if (comfortZoom < currentZoom) {
-          currentZoom = Math.max(comfortZoom, currentZoom - 1.15 * timeDelta);
+        if (!isSequence) {
+          currentZoom = stepZoomToward(
+            currentZoom,
+            nonSeqZoom,
+            SEQUENCE_TRANSITION_ZOOM_RATE,
+            timeDelta
+          );
+          hasReachedSeqBaseZoom = false;
+        } else if (distToPrev >= 1.8) {
+          currentZoom = Math.max(
+            minZoom,
+            Math.min(
+              comfortZoom,
+              currentZoom - Math.min(0.35, SEQUENCE_TRANSITION_ZOOM_RATE * timeDelta)
+            )
+          );
+        } else {
+          const nextZoom = advanceSequenceZoom(
+            currentZoom,
+            comfortZoom,
+            baseSeqZoom,
+            hasReachedSeqBaseZoom,
+            zoomInRate,
+            timeDelta
+          );
+          currentZoom = nextZoom.zoom;
+          hasReachedSeqBaseZoom = nextZoom.reachedBase;
         }
 
         currentCenter = clampCenterToKeepCoordVisible(
@@ -815,7 +893,11 @@ export function generateCameraKeyframes(
           nextSameSeqEv
         );
 
-        const seqCeiling = isSeqResetByArea || meta.seqLength === 1 ? baseSeqZoom : ceilingSeqZoom;
+        const seqCeiling = !isSequence
+          ? nonSeqZoom
+          : isSeqResetByArea
+            ? baseSeqZoom
+            : ceilingSeqZoom;
         const comfortZoom = computeLocalSpanComfortZoom(
           localCoords,
           desiredCenter[1],
@@ -825,13 +907,40 @@ export function generateCameraKeyframes(
           seqCeiling
         );
 
-        if (isSeqResetByArea) {
-          // Gentle continuous easing when crossing 4.0 km walk boundary without big step
-          currentZoom = Math.max(Math.min(comfortZoom, baseSeqZoom), currentZoom - 0.6 * timeDelta);
-        } else if (comfortZoom >= currentZoom && meta.seqIndex > 0) {
-          currentZoom = Math.min(comfortZoom, currentZoom + zoomInRate * timeDelta);
-        } else if (comfortZoom < currentZoom) {
-          currentZoom = Math.max(comfortZoom, currentZoom - 1.15 * timeDelta);
+        if (!isSequence) {
+          if (i > 0) {
+            currentZoom = stepZoomToward(
+              currentZoom,
+              nonSeqZoom,
+              SEQUENCE_TRANSITION_ZOOM_RATE,
+              timeDelta
+            );
+          }
+          hasReachedSeqBaseZoom = false;
+        } else if (isSeqResetByArea) {
+          const targetAreaZoom = Math.min(comfortZoom, baseSeqZoom);
+          if (currentZoom > targetAreaZoom) {
+            currentZoom = Math.max(targetAreaZoom, currentZoom - 0.6 * timeDelta);
+          } else {
+            currentZoom = stepZoomToward(
+              currentZoom,
+              targetAreaZoom,
+              SEQUENCE_TRANSITION_ZOOM_RATE,
+              timeDelta
+            );
+          }
+          hasReachedSeqBaseZoom = Math.abs(currentZoom - baseSeqZoom) < 0.05;
+        } else if (meta.seqIndex > 0) {
+          const nextZoom = advanceSequenceZoom(
+            currentZoom,
+            comfortZoom,
+            baseSeqZoom,
+            hasReachedSeqBaseZoom,
+            zoomInRate,
+            timeDelta
+          );
+          currentZoom = nextZoom.zoom;
+          hasReachedSeqBaseZoom = nextZoom.reachedBase;
         }
 
         currentCenter = clampCenterToKeepCoordVisible(
