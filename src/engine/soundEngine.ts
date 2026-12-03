@@ -3,6 +3,7 @@ import { SoundCue, SoundSetKey } from '../types/timeline';
 export type { SoundSetKey };
 
 export const SOUND_SET_STORAGE_KEY = 'myinat_sound_set';
+export const CLASSIC_GAIN_SCALE = 0.85;
 const VALID_SOUND_SETS: ReadonlySet<SoundSetKey> = new Set(['classic', 'taxon', 'zen']);
 
 export type TaxonSoundGroup = 'aves' | 'insect' | 'flora' | 'arachnid' | 'vertebrate';
@@ -262,7 +263,7 @@ export class SoundEngine {
     const group = classifyTaxonSoundGroup(taxonKey);
 
     if (cue.type === 'whoosh') {
-      SoundEngine.renderWhoosh(ctx, destination, startTime, gainAmount * 0.9, 2.5, 220, 1050, 260);
+      SoundEngine.renderWhoosh(ctx, destination, startTime, gainAmount * 0.85, 2.5, 220, 1050, 260);
       return;
     }
 
@@ -275,7 +276,7 @@ export class SoundEngine {
         osc.type = 'sine';
         osc.frequency.setValueAtTime(f, t);
         gain.gain.setValueAtTime(0.0001, t);
-        gain.gain.linearRampToValueAtTime(gainAmount * 0.16, t + 0.006);
+        gain.gain.linearRampToValueAtTime(gainAmount * 0.28, t + 0.006);
         gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
         osc.connect(gain);
         gain.connect(destination);
@@ -292,7 +293,7 @@ export class SoundEngine {
       osc.frequency.setValueAtTime(420, startTime);
       osc.frequency.exponentialRampToValueAtTime(640, startTime + 0.09);
       gain.gain.setValueAtTime(0.0001, startTime);
-      gain.gain.linearRampToValueAtTime(gainAmount * 0.25, startTime + 0.006);
+      gain.gain.linearRampToValueAtTime(gainAmount * 0.82, startTime + 0.006);
       gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.12);
       osc.connect(gain);
       gain.connect(destination);
@@ -328,7 +329,7 @@ export class SoundEngine {
         filter.frequency.setValueAtTime(3200, t);
 
         gain.gain.setValueAtTime(0.0001, t);
-        gain.gain.linearRampToValueAtTime(gainAmount * (isHighlight ? 0.22 : 0.24), t + 0.008);
+        gain.gain.linearRampToValueAtTime(gainAmount * (isHighlight ? 0.38 : 0.48), t + 0.008);
         gain.gain.exponentialRampToValueAtTime(0.0001, t + (isHighlight ? 0.28 : 0.16));
 
         osc1.connect(filter);
@@ -367,7 +368,7 @@ export class SoundEngine {
         const attack = isFlutter ? 0.015 : 0.003;
         const decay = isFlutter ? 0.16 : 0.09;
         gain.gain.setValueAtTime(0.0001, t);
-        gain.gain.linearRampToValueAtTime(gainAmount * (isHighlight ? 0.24 : 0.28), t + attack);
+        gain.gain.linearRampToValueAtTime(gainAmount * (isHighlight ? 0.62 : 0.85), t + attack);
         gain.gain.exponentialRampToValueAtTime(0.0001, t + decay);
 
         osc.connect(filter);
@@ -396,7 +397,7 @@ export class SoundEngine {
         filter.frequency.setValueAtTime(880, t);
 
         gain.gain.setValueAtTime(0.0001, t);
-        gain.gain.linearRampToValueAtTime(gainAmount * (isHighlight ? 0.22 : 0.28), t + 0.006);
+        gain.gain.linearRampToValueAtTime(gainAmount * (isHighlight ? 0.50 : 0.85), t + 0.006);
         gain.gain.exponentialRampToValueAtTime(0.0001, t + (isHighlight ? 0.34 : 0.22));
 
         osc.connect(filter);
@@ -422,7 +423,7 @@ export class SoundEngine {
         osc.frequency.exponentialRampToValueAtTime(f * 0.96, t + 0.14);
 
         gain.gain.setValueAtTime(0.0001, t);
-        gain.gain.linearRampToValueAtTime(gainAmount * (isHighlight ? 0.2 : 0.25), t + 0.004);
+        gain.gain.linearRampToValueAtTime(gainAmount * (isHighlight ? 0.48 : 0.78), t + 0.004);
         gain.gain.exponentialRampToValueAtTime(0.0001, t + (isHighlight ? 0.28 : 0.16));
 
         osc.connect(gain);
@@ -460,7 +461,7 @@ export class SoundEngine {
       filter.frequency.setValueAtTime(640, t);
 
       gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.linearRampToValueAtTime(gainAmount * (isHighlight ? 0.24 : 0.3), t + 0.01);
+      gain.gain.linearRampToValueAtTime(gainAmount * (isHighlight ? 0.55 : 0.92), t + 0.01);
       gain.gain.exponentialRampToValueAtTime(0.0001, t + (isHighlight ? 0.38 : 0.22));
 
       osc.connect(filter);
@@ -480,7 +481,7 @@ export class SoundEngine {
     gainAmount: number
   ) {
     if (cue.type === 'whoosh') {
-      SoundEngine.renderWhoosh(ctx, destination, startTime, gainAmount * 0.55, 1.8, 180, 620, 210);
+      SoundEngine.renderWhoosh(ctx, destination, startTime, gainAmount * 0.95, 1.8, 180, 620, 210);
       return;
     }
 
@@ -500,7 +501,7 @@ export class SoundEngine {
         filter.frequency.setValueAtTime(920, t);
 
         gain.gain.setValueAtTime(0.0001, t);
-        gain.gain.linearRampToValueAtTime(gainAmount * 0.16, t + 0.012);
+        gain.gain.linearRampToValueAtTime(gainAmount * 0.42, t + 0.012);
         gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.65);
 
         osc.connect(filter);
@@ -523,7 +524,7 @@ export class SoundEngine {
       osc.frequency.exponentialRampToValueAtTime(680, startTime + 0.06);
 
       gain.gain.setValueAtTime(0.0001, startTime);
-      gain.gain.linearRampToValueAtTime(gainAmount * 0.16, startTime + 0.012);
+      gain.gain.linearRampToValueAtTime(gainAmount * 0.62, startTime + 0.012);
       gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.3);
 
       osc.connect(gain);
@@ -541,7 +542,7 @@ export class SoundEngine {
       osc.frequency.setValueAtTime(520, startTime);
       osc.frequency.exponentialRampToValueAtTime(390, startTime + 0.08);
       gain.gain.setValueAtTime(0.0001, startTime);
-      gain.gain.linearRampToValueAtTime(gainAmount * 0.14, startTime + 0.012);
+      gain.gain.linearRampToValueAtTime(gainAmount * 0.82, startTime + 0.012);
       gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.2);
       osc.connect(gain);
       gain.connect(destination);
@@ -567,10 +568,10 @@ export class SoundEngine {
 
     filter.type = 'bandpass';
     filter.frequency.setValueAtTime(baseFreq * 1.35, startTime);
-    filter.Q.setValueAtTime(3.2, startTime);
+    filter.Q.setValueAtTime(1.8, startTime);
 
     gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.linearRampToValueAtTime(gainAmount * 0.22, startTime + 0.012);
+    gain.gain.linearRampToValueAtTime(gainAmount * 0.82, startTime + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.24);
 
     osc1.connect(filter);
@@ -607,7 +608,8 @@ export class SoundEngine {
       return;
     }
 
-    // Classic sound set
+    // Classic sound set (15% quieter overall loudness)
+    const classicGain = gainAmount * CLASSIC_GAIN_SCALE;
     if (cue.type === 'pop') {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -617,7 +619,7 @@ export class SoundEngine {
       osc.frequency.setValueAtTime(freq * 1.25, startTime);
       osc.frequency.exponentialRampToValueAtTime(freq * 0.75, startTime + 0.12);
 
-      gain.gain.setValueAtTime(gainAmount, startTime);
+      gain.gain.setValueAtTime(classicGain, startTime);
       gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.12);
 
       osc.connect(gain);
@@ -626,7 +628,7 @@ export class SoundEngine {
       osc.start(startTime);
       osc.stop(startTime + 0.13);
     } else if (cue.type === 'star') {
-      SoundEngine.renderHarpArpeggio(ctx, destination, startTime, gainAmount);
+      SoundEngine.renderHarpArpeggio(ctx, destination, startTime, classicGain);
     } else if (cue.type === 'bubble') {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -635,7 +637,7 @@ export class SoundEngine {
       osc.frequency.setValueAtTime(320, startTime);
       osc.frequency.exponentialRampToValueAtTime(560, startTime + 0.09);
 
-      gain.gain.setValueAtTime(gainAmount, startTime);
+      gain.gain.setValueAtTime(classicGain, startTime);
       gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.1);
 
       osc.connect(gain);
@@ -644,9 +646,9 @@ export class SoundEngine {
       osc.start(startTime);
       osc.stop(startTime + 0.11);
     } else if (cue.type === 'highlight') {
-      SoundEngine.renderWarmMarimba(ctx, destination, startTime, gainAmount);
+      SoundEngine.renderWarmMarimba(ctx, destination, startTime, classicGain);
     } else if (cue.type === 'whoosh') {
-      SoundEngine.renderWhoosh(ctx, destination, startTime, gainAmount);
+      SoundEngine.renderWhoosh(ctx, destination, startTime, classicGain);
     }
   }
 

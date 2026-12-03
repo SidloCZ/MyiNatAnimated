@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   SoundEngine,
   SOUND_SET_STORAGE_KEY,
+  CLASSIC_GAIN_SCALE,
   classifyTaxonSoundGroup,
 } from './soundEngine';
 import { SoundCue, SoundSetKey } from '../types/timeline';
@@ -208,5 +209,50 @@ describe('SoundEngine sound sets', () => {
 
     expect(mock.bufferSources).toHaveLength(5);
     expect(bufferAllocCount).toBe(1);
+  });
+
+  it('reduces classic gain by 15% and brings taxon and zen loudness up to match classic without clipping', () => {
+    const extractPeakGain = (ramps: string[]) => {
+      const values = ramps.map((entry) => parseFloat(entry.split(':')[1] || '0'));
+      return Math.max(0, ...values);
+    };
+
+    const classicMock = createMockAudioContext();
+    SoundEngine.renderCueIntoContext(
+      classicMock.ctx,
+      classicMock.destination,
+      { t: 0, type: 'pop', pitchFrequency: 440, gain: 0.35 },
+      0,
+      'classic'
+    );
+    const classicPopPeak = extractPeakGain(classicMock.createdGains[0].ramps);
+    expect(CLASSIC_GAIN_SCALE).toBe(0.85);
+    expect(classicPopPeak).toBeCloseTo(0.35 * 0.85, 5);
+
+    const zenMock = createMockAudioContext();
+    SoundEngine.renderCueIntoContext(
+      zenMock.ctx,
+      zenMock.destination,
+      { t: 0, type: 'pop', pitchFrequency: 440, gain: 0.35 },
+      0,
+      'zen'
+    );
+    const zenPopPeak = extractPeakGain(zenMock.createdGains[0].ramps);
+    expect(zenPopPeak).toBeGreaterThanOrEqual(0.25);
+    expect(zenPopPeak).toBeLessThanOrEqual(0.35);
+
+    for (const taxonKey of ['aves', 'hymenoptera', 'plantae', 'arachnida', 'mammalia']) {
+      const taxonMock = createMockAudioContext();
+      SoundEngine.renderCueIntoContext(
+        taxonMock.ctx,
+        taxonMock.destination,
+        { t: 0, type: 'pop', pitchFrequency: 440, gain: 0.35, soundTaxonKey: taxonKey },
+        0,
+        'taxon'
+      );
+      const peak = extractPeakGain(taxonMock.createdGains[0].ramps);
+      expect(peak).toBeGreaterThanOrEqual(0.15);
+      expect(peak).toBeLessThanOrEqual(0.35);
+    }
   });
 });
