@@ -14,7 +14,10 @@ import {
 } from './services/inatApi';
 import { findIsolatedObservationIds, filterIsolatedObservations } from './services/spatialFilter';
 import { SearchForm, SearchLoadedMeta } from './components/SearchForm';
-import { HighlightPicker } from './components/HighlightPicker';
+import {
+  HighlightPicker,
+  reconcileSelectedHighlightsForPool,
+} from './components/HighlightPicker';
 import { PrepareProgress } from './components/PrepareProgress';
 import { Player } from './components/Player';
 import { AppLogo } from './components/AppLogo';
@@ -175,26 +178,11 @@ export function App() {
   }, [observations, filterObscured, sequenceType]);
 
   const updateHighlightsForPool = (pool: InatObservation[]) => {
-    const { recommendedCount, maxPoolSize } = getRecommendedHighlightCounts(pool.length);
+    const { maxPoolSize } = getRecommendedHighlightCounts(pool.length);
     const highlights = pickSuggestedHighlights(pool, maxPoolSize);
     setSuggestedHighlights(highlights);
 
-    const activeIds = new Set(pool.map((o) => o.id));
-    setSelectedHighlightIds((prev) => {
-      const next = new Set<number>();
-      for (const id of prev) {
-        if (activeIds.has(id)) next.add(id);
-      }
-      if (next.size === 0) {
-        const topByScore = [...highlights].sort((a, b) => {
-          const diffScore = b.score - a.score;
-          if (diffScore !== 0) return diffScore;
-          return (b.observation.faves_count || 0) - (a.observation.faves_count || 0);
-        });
-        topByScore.slice(0, recommendedCount).forEach((h) => next.add(h.observation.id));
-      }
-      return next;
-    });
+    setSelectedHighlightIds((prev) => reconcileSelectedHighlightsForPool(prev, pool));
   };
 
   // Step 1: Data loaded from API or Demo

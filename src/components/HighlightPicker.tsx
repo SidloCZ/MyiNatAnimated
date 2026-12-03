@@ -38,6 +38,24 @@ export function buildAllObservationHighlights(observations: InatObservation[]): 
   }));
 }
 
+/**
+ * Reconciles selected highlight IDs when the observation pool changes (e.g. toggling
+ * obscured or isolated filters), pruning removed IDs without re-selecting defaults if empty.
+ */
+export function reconcileSelectedHighlightsForPool(
+  prevSelected: ReadonlySet<number>,
+  pool: readonly InatObservation[]
+): Set<number> {
+  const activeIds = new Set(pool.map((obs) => obs.id));
+  const next = new Set<number>();
+  for (const id of prevSelected) {
+    if (activeIds.has(id)) {
+      next.add(id);
+    }
+  }
+  return next;
+}
+
 export function observationHasOwnPhoto(obs: InatObservation): boolean {
   return Boolean(obs.photos && obs.photos.length > 0);
 }

@@ -5,6 +5,7 @@ import {
   HighlightPicker,
   buildAllObservationHighlights,
   filterHighlightItems,
+  reconcileSelectedHighlightsForPool,
   sortHighlightItems,
   DEFAULT_VISIBLE_BATCH_SIZE,
 } from './HighlightPicker';
@@ -246,5 +247,20 @@ describe('HighlightPicker', () => {
       expect(html).not.toMatch(/class="[^"]*\bitalic\b[^"]*"[^>]*>Formicidae<\/a>/);
       expect(html).toContain('>Formicidae</a>');
     }
+  });
+
+  it('keeps deselected highlights empty when reconciling pool on filter toggle', () => {
+    const fullPool = [makeObs({ id: 1 }), makeObs({ id: 2 }), makeObs({ id: 3 })];
+    const filteredPool = [makeObs({ id: 1 }), makeObs({ id: 3 })];
+
+    // User cleared selection -> toggling a filter must keep it empty instead of re-selecting defaults
+    expect(Array.from(reconcileSelectedHighlightsForPool(new Set(), fullPool))).toEqual([]);
+    expect(Array.from(reconcileSelectedHighlightsForPool(new Set(), filteredPool))).toEqual([]);
+
+    // User selected only obs #2 -> filtering it out prunes #2 and leaves selection empty
+    expect(Array.from(reconcileSelectedHighlightsForPool(new Set([2]), filteredPool))).toEqual([]);
+
+    // User selected #1 and #2 -> filtering preserves #1 and prunes #2
+    expect(Array.from(reconcileSelectedHighlightsForPool(new Set([1, 2]), filteredPool))).toEqual([1]);
   });
 });
