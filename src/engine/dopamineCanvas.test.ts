@@ -16,6 +16,7 @@ function createMockContext() {
   const textDraws: RecordedTextDraw[] = [];
   const arcs: { x: number; y: number; r: number }[] = [];
   const rects: { x: number; y: number; w: number; h: number }[] = [];
+  const images: unknown[] = [];
   let currentFont = '12px sans-serif';
   let currentFillStyle: string | CanvasGradient | CanvasPattern = '#000000';
 
@@ -40,7 +41,9 @@ function createMockContext() {
     fill: () => {},
     stroke: () => {},
     clip: () => {},
-    drawImage: () => {},
+    drawImage: (img: unknown) => {
+      images.push(img);
+    },
     measureText: (text: string) => ({ width: text.length * 7 }),
     fillText: (text: string) => {
       textDraws.push({ text, font: currentFont, fillStyle: currentFillStyle });
@@ -64,7 +67,7 @@ function createMockContext() {
     globalAlpha: 1,
   } as unknown as CanvasRenderingContext2D;
 
-  return { ctx, textDraws, arcs, rects };
+  return { ctx, textDraws, arcs, rects, images };
 }
 
 function createHighlightTimeline(options: {
@@ -282,9 +285,12 @@ describe('renderDopamineFrame highlight card', () => {
       t: 1.5,
       project: () => ({ x: 640, y: 360 }),
       locale: 'en',
+      isExport: true,
       hideHighlightCard: true,
+      hideExportHud: true,
     });
     expect(hiddenMock.textDraws.some((d) => d.text === 'Camponotus ligniperda')).toBe(false);
+    expect(hiddenMock.textDraws.some((d) => d.text === 'Observations:')).toBe(false);
   });
 
   it('draws count pill and radius boost for combined overlapping points', () => {
@@ -340,18 +346,62 @@ describe('split-screen canvas layout & drawSplitPanel', () => {
     expect(g916.photoRect.h + g916.mapRect.h).toBe(960);
   });
 
-  it('draws waiting state when event is null and binomial italics when event is present', () => {
+  it('draws MyiNatAnimated intro card when event is null and bottom-left text-only export HUD cleanly', () => {
+    const fakeLogo = { width: 128, height: 113 } as HTMLCanvasElement;
     const waitMock = createMockContext();
     drawSplitPanel(
       waitMock.ctx,
       { x: 0, y: 0, w: 538, h: 720 },
       null,
       null,
-      undefined,
+      {
+        taxa: new Map(),
+        photos: new Map(),
+        star: {} as HTMLCanvasElement,
+        comment: {} as HTMLCanvasElement,
+        logo: fakeLogo,
+      },
       'en',
-      '16:9'
+      '16:9',
+      {
+        introInfo: {
+          username: 'antsczech',
+          taxonName: 'Lasius niger',
+          taxonRank: 'species',
+          placeName: 'Czechia',
+          startDate: '2026-06-01',
+          endDate: '2026-06-30',
+          totalObservations: 100,
+          totalSpecies: 25,
+          totalHighlights: 5,
+        },
+        photoScope: 'highlights',
+        exportStats: {
+          dateStr: '2026-06-15',
+          obsCount: 12,
+          totalObservations: 100,
+          speciesCount: 6,
+        },
+      }
     );
-    expect(waitMock.textDraws.some((d) => d.text === 'Waiting for first highlight')).toBe(true);
+    expect(waitMock.textDraws.some((d) => d.text === 'MyiNatAnimated')).toBe(true);
+    expect(waitMock.textDraws.some((d) => d.text.includes('Created by SidloCZ'))).toBe(true);
+    expect(waitMock.textDraws.some((d) => d.text.includes('sidlocz.github.io/MyiNatAnimated'))).toBe(true);
+    expect(waitMock.images).toContain(fakeLogo);
+    expect(waitMock.textDraws.some((d) => d.text === '15 Jun 2026')).toBe(true);
+    expect(waitMock.textDraws.some((d) => d.text === '12 / 100')).toBe(true);
+    expect(waitMock.textDraws.some((d) => d.text === '6')).toBe(true);
+
+    // Unified font size on footer date + stats
+    const dateDraw = waitMock.textDraws.find((d) => d.text === '15 Jun 2026');
+    const obsCountDraw = waitMock.textDraws.find((d) => d.text === '12 / 100');
+    const speciesCountDraw = waitMock.textDraws.find((d) => d.text === '6');
+    const datePx = dateDraw?.font.match(/(\d+)px/)?.[1];
+    const obsPx = obsCountDraw?.font.match(/(\d+)px/)?.[1];
+    const spPx = speciesCountDraw?.font.match(/(\d+)px/)?.[1];
+    expect(datePx).toBeDefined();
+    expect(obsPx).toBe(datePx);
+    expect(spPx).toBe(datePx);
 
     const ev: ObsEvent = {
       id: 77,
@@ -385,20 +435,34 @@ describe('split-screen canvas layout & drawSplitPanel', () => {
       },
     };
 
-    const panelMock = createMockContext();
+    // When photoScope is 'all', exportStats omits the footer date completely
+    const allScopeMock = createMockContext();
     drawSplitPanel(
-      panelMock.ctx,
+      allScopeMock.ctx,
       { x: 0, y: 0, w: 538, h: 720 },
       ev,
       null,
       undefined,
       'cs',
-      '16:9'
+      '16:9',
+      {
+        photoScope: 'all',
+        exportStats: {
+          dateStr: '2026-06-30',
+          obsCount: 40,
+          totalObservations: 100,
+          speciesCount: 18,
+        },
+      }
     );
-    expect(panelMock.textDraws.some((d) => d.text === 'Black Garden Ant')).toBe(true);
-    const sciDraw = panelMock.textDraws.find((d) => d.text === 'Lasius niger');
+    expect(allScopeMock.textDraws.some((d) => d.text === 'Black Garden Ant')).toBe(true);
+    const sciDraw = allScopeMock.textDraws.find((d) => d.text === 'Lasius niger');
     expect(sciDraw?.font.startsWith('italic ')).toBe(true);
-    expect(panelMock.textDraws.some((d) => d.text === '30.\u00A06.\u00A02026')).toBe(true);
-    expect(panelMock.textDraws.some((d) => d.text === 'Prague, CZ')).toBe(true);
+    // Card shows metadata date, while HUD date ticker is only drawn once (for the card, not the footer)
+    const hudDateDraws = allScopeMock.textDraws.filter((d) => d.text === '30.\u00A06.\u00A02026');
+    expect(hudDateDraws).toHaveLength(1);
+    expect(allScopeMock.textDraws.some((d) => d.text === '40 / 100')).toBe(true);
+    expect(allScopeMock.textDraws.some((d) => d.text === '18')).toBe(true);
+    expect(allScopeMock.textDraws.some((d) => d.text === 'Prague, CZ')).toBe(true);
   });
 });

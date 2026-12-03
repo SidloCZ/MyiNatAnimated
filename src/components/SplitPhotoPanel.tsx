@@ -2,10 +2,12 @@ import React from 'react';
 import { ArrowUpRight, Calendar, MapPin, Star, MessageSquare } from 'lucide-react';
 import { ObsEvent } from '../types/timeline';
 import { SplitPhotoScope, SplitPhotoQuality } from '../types/export';
+import { SplitIntroInfo } from '../engine/dopamineCanvas';
 import { getObservationPhotoUrl } from '../services/inatApi';
 import { getTaxonVisuals } from '../assets/icons/taxaIcons';
 import { isItalicTaxonRank } from '../utils/taxonomy';
 import { Language, translations, formatLocalizedDate } from '../i18n/translations';
+import { AppLogo } from './AppLogo';
 
 export interface SplitPhotoPanelProps {
   event: ObsEvent | null;
@@ -14,34 +16,131 @@ export interface SplitPhotoPanelProps {
   locale?: Language;
   isPortraitStack?: boolean;
   className?: string;
+  introInfo?: SplitIntroInfo;
 }
 
 export const SplitPhotoPanel: React.FC<SplitPhotoPanelProps> = ({
   event,
-  photoScope,
+  photoScope: _photoScope,
   photoQuality = 'medium',
   locale = 'en',
   isPortraitStack = false,
   className = '',
+  introInfo,
 }) => {
   const t = translations[locale];
 
   if (!event) {
-    const emptyTitle =
-      photoScope === 'highlights' ? t.splitWaitingTitle : t.splitNoPhotoTitle;
-    const emptyDesc =
-      photoScope === 'highlights' ? t.splitWaitingDesc : t.splitNoPhotoDesc;
+    const startFmt = introInfo?.startDate ? formatLocalizedDate(introInfo.startDate, locale) : '';
+    const endFmt = introInfo?.endDate ? formatLocalizedDate(introInfo.endDate, locale) : '';
+    const periodText =
+      startFmt && endFmt && startFmt !== endFmt
+        ? `${startFmt} – ${endFmt}`
+        : startFmt || endFmt;
+    const italicTaxon = isItalicTaxonRank(introInfo?.taxonRank);
+    const hasFilterRows = Boolean(
+      introInfo?.username?.trim() ||
+        introInfo?.taxonName?.trim() ||
+        introInfo?.placeName?.trim() ||
+        introInfo?.datasetLabel
+    );
 
     return (
       <div
         className={`bg-slate-900 border-slate-800 ${
           isPortraitStack ? 'border-b' : 'border-r'
-        } flex items-center justify-center p-4 sm:p-6 ${className}`}
+        } flex items-center justify-center p-4 sm:p-6 overflow-y-auto ${className}`}
       >
-        <div className="w-full max-w-md rounded-2xl bg-slate-800/60 border border-slate-700/80 p-5 space-y-2.5">
-          <div className="w-9 h-1.5 rounded-full bg-[#74ac00]" aria-hidden="true" />
-          <h3 className="text-base font-bold text-white leading-snug">{emptyTitle}</h3>
-          <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">{emptyDesc}</p>
+        <div className="w-full max-w-md rounded-2xl bg-slate-800/70 border border-slate-700/80 p-4 sm:p-5 space-y-3 text-slate-200">
+          {/* App branding */}
+          <div className="flex items-start gap-3">
+            <AppLogo className="w-9 h-9 shrink-0 mt-0.5" />
+            <div className="min-w-0 space-y-0.5">
+              <h3 className="text-base sm:text-lg font-bold text-white leading-tight">
+                {t.appTitle}
+              </h3>
+              <p className="text-xs text-slate-300 leading-snug">{t.introAppTagline}</p>
+            </div>
+          </div>
+
+          {/* Dataset overview */}
+          {introInfo && (
+            <div className="pt-2.5 border-t border-slate-700/70 space-y-1.5 text-xs">
+              {introInfo.username?.trim() && (
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-slate-400 shrink-0">{t.introUserLabel}</span>
+                  <span className="text-white font-semibold truncate">
+                    @{introInfo.username.trim()}
+                  </span>
+                </div>
+              )}
+              {introInfo.taxonName?.trim() && (
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-slate-400 shrink-0">{t.introTaxonLabel}</span>
+                  <span
+                    className={`text-white font-semibold truncate ${
+                      italicTaxon ? 'italic' : ''
+                    }`}
+                  >
+                    {introInfo.taxonName.trim()}
+                  </span>
+                </div>
+              )}
+              {introInfo.placeName?.trim() && (
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-slate-400 shrink-0">{t.introPlaceLabel}</span>
+                  <span className="text-white font-semibold truncate" title={introInfo.placeName}>
+                    {introInfo.placeName.trim()}
+                  </span>
+                </div>
+              )}
+              {!hasFilterRows && introInfo.datasetLabel && (
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-slate-400 shrink-0">{t.introDatasetSummaryLabel}</span>
+                  <span className="text-white font-semibold truncate">{introInfo.datasetLabel}</span>
+                </div>
+              )}
+              {periodText && (
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-slate-400 shrink-0">{t.introPeriodLabel}</span>
+                  <span className="text-slate-200 font-medium tabular-nums truncate">
+                    {periodText}
+                  </span>
+                </div>
+              )}
+
+              <div className="pt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold tabular-nums">
+                <span className="text-slate-300">
+                  {t.observationsLabel}{' '}
+                  <span className="text-white">{introInfo.totalObservations}</span>
+                </span>
+                <span className="text-slate-300">
+                  {t.speciesLabel}{' '}
+                  <span className="text-emerald-400">{introInfo.totalSpecies}</span>
+                </span>
+                {typeof introInfo.totalHighlights === 'number' &&
+                  introInfo.totalHighlights > 0 && (
+                    <span className="text-slate-300">
+                      {t.introHighlightsLabel}:{' '}
+                      <span className="text-amber-300">{introInfo.totalHighlights}</span>
+                    </span>
+                  )}
+              </div>
+            </div>
+          )}
+
+          {/* Author & project URL */}
+          <div className="pt-2.5 border-t border-slate-700/70 flex items-center justify-between gap-2 flex-wrap text-xs">
+            <span className="text-slate-300 font-medium">{t.introAuthorCredit}</span>
+            <a
+              href={`https://${t.introProjectUrl}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-emerald-400 hover:text-emerald-300 hover:underline font-medium truncate"
+            >
+              {t.introProjectUrl}
+            </a>
+          </div>
         </div>
       </div>
     );

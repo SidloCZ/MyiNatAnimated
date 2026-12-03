@@ -7,6 +7,7 @@ import {
   buildExportFilename,
   isSimpleMapClick,
   loadSavedMapStyle,
+  resolveCalendarSliceAction,
   resolveEffectivePitch,
   resolvePausedMapClickAction,
   saveMapStyle,
@@ -214,6 +215,54 @@ describe('Player pure helpers', () => {
     expect(resolveEffectivePitch(35, false)).toBe(0);
     expect(resolveEffectivePitch(20, false)).toBe(0);
   });
+
+  it('synchronizes Calendar selection and Reset Range with timeline trim mode (Krok 12)', () => {
+    const obsA = { ...makeEvent(1, 0).observation, observed_on: '2024-06-10', time_observed_at: '2024-06-10T10:00:00Z' };
+    const obsB = { ...makeEvent(2, 1).observation, observed_on: '2024-06-15', time_observed_at: '2024-06-15T10:00:00Z' };
+    const obsC = { ...makeEvent(3, 2).observation, observed_on: '2024-06-20', time_observed_at: '2024-06-20T10:00:00Z' };
+    const sorted = [obsA, obsB, obsC];
+
+    // Selecting a sub-range activates trim mode immediately
+    const subAction = resolveCalendarSliceAction({
+      sortedObs: sorted,
+      fromIso: '2024-06-15',
+      toIso: '2024-06-20',
+      sequenceType: 'observed',
+      minDate: '2024-06-10',
+      maxDate: '2024-06-20',
+    });
+    expect(subAction).toEqual({
+      shouldApply: true,
+      nextSlice: { startIndex: 1, endIndex: 2 },
+      nextTrimMode: true,
+    });
+
+    // Selecting full dataset range clears slice and disables trim mode
+    const fullAction = resolveCalendarSliceAction({
+      sortedObs: sorted,
+      fromIso: '2024-06-10',
+      toIso: '2024-06-20',
+      sequenceType: 'observed',
+      minDate: '2024-06-10',
+      maxDate: '2024-06-20',
+    });
+    expect(fullAction).toEqual({
+      shouldApply: true,
+      nextSlice: null,
+      nextTrimMode: false,
+    });
+
+    // Clicking a date with zero observations does not reset an active filter
+    const emptyAction = resolveCalendarSliceAction({
+      sortedObs: sorted,
+      fromIso: '2024-06-12',
+      toIso: '2024-06-12',
+      sequenceType: 'observed',
+      minDate: '2024-06-10',
+      maxDate: '2024-06-20',
+    });
+    expect(emptyAction.shouldApply).toBe(false);
+  });
 });
 
 describe('Player SSR markup integration', () => {
@@ -260,6 +309,11 @@ describe('Player SSR markup integration', () => {
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('Overlay card');
     expect(html).toContain('Split-screen');
+    // Top Header Overlay Bar lives inside the Map container wrapper (after <canvas>)
+    const canvasPos = html.indexOf('<canvas');
+    const backBtnPos = html.indexOf('Back</button>');
+    expect(canvasPos).toBeGreaterThan(-1);
+    expect(backBtnPos).toBeGreaterThan(canvasPos);
     expect(EMOJI_REGEX.test(html)).toBe(false);
   });
 });

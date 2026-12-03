@@ -287,7 +287,7 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
   return (
     <div
       ref={containerRef}
-      className="w-full max-w-[340px] sm:max-w-[360px] mx-auto bg-slate-900/98 border border-slate-700/90 rounded-2xl p-3 shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150 select-none text-slate-100 ring-1 ring-slate-800"
+      className="w-full max-w-[340px] sm:max-w-[360px] mx-auto bg-slate-900 border border-slate-700 rounded-2xl p-3 shadow-2xl animate-in fade-in zoom-in-95 duration-150 select-none text-slate-100 ring-1 ring-slate-700/80"
       onMouseDown={(e) => e.stopPropagation()}
     >
       {/* Header with Navigation and View Toggles */}

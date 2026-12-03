@@ -243,7 +243,8 @@ export function getEffectiveLocalHopKm(effectiveZoom: number): number {
 export function calculateLocalPanDuration(
   distKm: number,
   effectiveZoom = 14.1,
-  speedMultiplier = 1.0
+  speedMultiplier = 1.0,
+  viewportWidth = 1280
 ): number {
   const hopKm = getEffectiveLocalHopKm(effectiveZoom);
   if (distKm < hopKm || distKm >= 6.5) return 0;
@@ -258,10 +259,17 @@ export function calculateLocalPanDuration(
     baseSec = 0.745 + (distKm - 1.5) * 0.17;
   }
 
-  const extraZoom = Math.min(3.5, Math.max(0, effectiveZoom - 14.1));
+  const extraZoom = Math.min(8.5, Math.max(0, effectiveZoom - 14.1));
   const zoomScale = extraZoom > 0 ? Math.pow(2, 0.60 * extraZoom) : 1.0;
+  const scaledPanSec = baseSec * zoomScale;
+
+  // Ensure enough duration for the viewport-proportional zoom-out arc without maxSmoothDip clamping
+  const refViewportDip = computeViewportProportionalDip(distKm, effectiveZoom, 50, viewportWidth, 2.5);
+  const minDipSec = refViewportDip >= 0.15 ? (refViewportDip * 3.75) / 3.35 : 0;
+  const effectiveBaseSec = Math.max(scaledPanSec, minDipSec);
+
   const safeMult = Math.max(0.4, speedMultiplier);
-  return Math.round(((baseSec * zoomScale) / safeMult) * 100) / 100;
+  return Math.round((effectiveBaseSec / safeMult) * 100) / 100;
 }
 
 export function calculateFlightDuration(
@@ -291,15 +299,50 @@ export function calculateFlightDuration(
   }
 
   if (sequenceEndpointCount > 0) {
-    const extraZoom = Math.min(4.0, Math.max(0, sequenceEndpointZoom - 14.1));
+    const extraZoom = Math.min(8.5, Math.max(0, sequenceEndpointZoom - 14.1));
     const zoomFlightExtraSec =
       sequenceEndpointCount >= 2 ? extraZoom * 0.65 : extraZoom * 0.40;
     baseSec += zoomFlightExtraSec;
   }
 
+  // Ensure regional/medium flights always have enough baseline time to execute proportional zoom-out
+  const refZoomForDip =
+    sequenceEndpointCount > 0 ? sequenceEndpointZoom : NON_SEQUENCE_ZOOM;
+  const refDip = calculateProgressiveZoomDip(
+    distKm,
+    Math.min(NON_SEQUENCE_ZOOM, refZoomForDip),
+    2.5
+  );
+  const minDipSec = (refDip * 3.75) / 3.45;
+  baseSec = Math.max(baseSec, minDipSec);
+
   const safeMult = Math.max(0.25, speedMultiplier);
   const scaled = baseSec / safeMult;
   return Math.max(0.6, Math.round(scaled * 100) / 100);
+}
+
+/**
+ * Viewport-relative zoom-out dip so hops/flights spanning > 65% of the viewport width
+ * pull out proportionally regardless of current zoom level (5..23).
+ */
+export function computeViewportProportionalDip(
+  distKm: number,
+  midBaseZoom: number,
+  latDeg: number,
+  viewportWidth: number,
+  minZoom = 2.5
+): number {
+  const cosLat = Math.max(0.15, Math.cos((latDeg * Math.PI) / 180));
+  const viewportWidthKm = Math.max(
+    0.01,
+    viewportWidth * ((78.2715 * cosLat) / Math.pow(2, midBaseZoom))
+  );
+  const hopViewports = distKm / viewportWidthKm;
+  if (hopViewports <= 0.65) return 0;
+
+  const idealDip = Math.log2(hopViewports / 0.65);
+  const maxAllowedDip = Math.max(0.15, midBaseZoom - minZoom);
+  return Math.min(idealDip, maxAllowedDip);
 }
 
 /**
@@ -314,17 +357,17 @@ export function calculateProgressiveZoomDip(
 
   let dip: number;
   if (distKm <= 40) {
-    // Gentle dip for 6.5-40 km regional transfers so camera stays calm
-    dip = 0.4 + 0.7 * ((distKm - 6.5) / 33.5);
+    // Proportional overview for 6.5-40 km regional transfers (reduces high-zoom tile thrashing)
+    dip = 1.6 + 1.8 * ((distKm - 6.5) / 33.5);
   } else if (distKm <= 100) {
-    dip = 1.1 + 1.3 * ((distKm - 40) / 60);
+    dip = 3.4 + 1.6 * ((distKm - 40) / 60);
   } else if (distKm <= 200) {
-    dip = 2.4 + 3.4 * ((distKm - 100) / 100);
+    dip = 5.0 + 1.4 * ((distKm - 100) / 100);
   } else if (distKm <= 800) {
-    dip = Math.max(5.8 + 1.2 * ((distKm - 200) / 600), midBaseZoom - 6.1);
+    dip = Math.max(6.4 + 1.1 * ((distKm - 200) / 600), midBaseZoom - 6.1);
   } else {
     dip = Math.max(
-      7.0 + 1.2 * Math.min(1.0, Math.log10(distKm / 800)),
+      7.5 + 1.0 * Math.min(1.0, Math.log10(distKm / 800)),
       midBaseZoom - 4.5
     );
   }
@@ -566,19 +609,19 @@ function computeLocalHopZoomDip(
   if (hopDuration < 0.45) return 0;
 
   const midBaseZoom = (startZoom + targetZoom) / 2;
-  const cosLat = Math.max(0.15, Math.cos((latDeg * Math.PI) / 180));
-  const viewportWidthKm = Math.max(
-    0.05,
-    viewportWidth * ((78.2715 * cosLat) / Math.pow(2, midBaseZoom))
+  const idealDip = computeViewportProportionalDip(
+    distKm,
+    midBaseZoom,
+    latDeg,
+    viewportWidth,
+    minZoom
   );
-  const hopViewports = distKm / viewportWidthKm;
-  if (hopViewports <= 0.65) return 0;
+  if (idealDip <= 0) return 0;
 
-  const idealDip = Math.log2(hopViewports / 0.65);
   const maxAllowedDip = Math.max(0.15, midBaseZoom - minZoom);
   const maxSmoothDip = Math.max(
     0.05,
-    (3.70 * hopDuration - 1.35 * Math.abs(targetZoom - startZoom)) / 3.08
+    (3.70 * hopDuration - 1.75 * Math.abs(targetZoom - startZoom)) / 3.41
   );
   const dip = Math.min(idealDip, maxAllowedDip, maxSmoothDip);
   return dip >= 0.15 ? dip : 0;
@@ -830,12 +873,23 @@ export function generateCameraKeyframes(
       const midBaseZoom = (startZoom + targetZoom) / 2;
       const flightRefZoom = Math.min(nonSeqZoom, midBaseZoom);
       const refDip = calculateProgressiveZoomDip(distToPrev, flightRefZoom, minZoom);
-      const desiredMidZoom = Math.max(minZoom, flightRefZoom - refDip);
+      const midLat = (startCenter[1] + targetCenter[1]) / 2;
+      const viewportDip = computeViewportProportionalDip(
+        distToPrev,
+        midBaseZoom,
+        midLat,
+        viewportWidth,
+        minZoom
+      );
+      const desiredMidZoom = Math.max(
+        minZoom,
+        Math.min(flightRefZoom - refDip, midBaseZoom - viewportDip)
+      );
       const rawDip = Math.max(0.2, midBaseZoom - desiredMidZoom);
-      // Cap zoomDip so combined smootherstep + bell slope stays < 3.70 lvls/s (< 0.19 per 50 ms)
+      // Cap zoomDip so Zoom-First RAMP=0.44 + smootherstep slope stays < 3.70 lvls/s (< 0.19 per 50 ms)
       const maxSmoothDip = Math.max(
         0.05,
-        (3.70 * flightDuration - 1.35 * Math.abs(targetZoom - startZoom)) / 3.08
+        (3.70 * flightDuration - 1.56 * Math.abs(targetZoom - startZoom)) / 3.41
       );
       const zoomDip = Math.min(rawDip, maxSmoothDip);
 
@@ -1238,19 +1292,29 @@ export function interpolateCamera(keyframes: CameraKeyframe[], t: number): Camer
   const k1 = keyframes[idx];
   const k2 = keyframes[idx + 1];
 
-  // 1. Arc Flight mode: closed-form smootherstep + parabolic bell-curve
+  // 1. Arc Flight mode: Zoom-First, Cruise-High, Zoom-In
   if (k1.flight && k1.flight.duration > 0) {
     const rawU = (t - k1.t) / k1.flight.duration;
     const u = Math.max(0, Math.min(1, rawU));
 
-    const s = u * u * u * (u * (u * 6 - 15) + 10);
+    const smootherstep = (x: number) => x * x * x * (x * (x * 6 - 15) + 10);
+    const smoothstep = (x: number) => x * x * (3 - 2 * x);
+
+    const s = smootherstep(u);
+
+    const PAN_LEAD = 0.10;
+    const uPan = Math.max(0, Math.min(1, (u - PAN_LEAD) / (1 - 2 * PAN_LEAD)));
+    const sPos = smootherstep(uPan);
 
     const startCenter = k1.center;
     const targetCenter = k1.flight.targetCenter;
-    const lng = startCenter[0] + (targetCenter[0] - startCenter[0]) * s;
-    const lat = startCenter[1] + (targetCenter[1] - startCenter[1]) * s;
+    const lng = startCenter[0] + (targetCenter[0] - startCenter[0]) * sPos;
+    const lat = startCenter[1] + (targetCenter[1] - startCenter[1]) * sPos;
 
-    const bell = Math.pow(4 * u * (1 - u), 2);
+    const RAMP = 0.44;
+    const rise = u < RAMP ? smoothstep(u / RAMP) : 1;
+    const fall = u > 1 - RAMP ? smoothstep((1 - u) / RAMP) : 1;
+    const bell = rise * fall;
 
     const startZoom = k1.zoom;
     const targetZoom = k1.flight.targetZoom;

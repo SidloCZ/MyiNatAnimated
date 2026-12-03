@@ -26,8 +26,29 @@ describe('TimelineScrubber', () => {
     expect(html).toContain('role="slider"');
     expect(html).toContain('aria-valuenow="5"');
     expect(html).toContain('aria-valuemax="20"');
+    expect(html).not.toContain('group-hover:h-2');
+    expect(html).not.toContain('transition-[height]');
+    expect(html).toContain('h-6 flex items-center');
     expect(html).not.toContain('data-trim-handle');
     expect(html).not.toContain('data-trim-excluded');
+  });
+
+  it('maps fill and thumb inside trimmed interval without hover tooltip blur', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(TimelineScrubber, {
+        currentTime: 10,
+        duration: 20,
+        onSeek: vi.fn(),
+        isTrimMode: true,
+        trimStartRatio: 0.25,
+        trimEndRatio: 0.75,
+        onTrimChange: vi.fn(),
+      })
+    );
+    // At currentTime=10/20 (0.5) inside [25%, 75%], fill starts at 25%, width=25%, thumb at 50%
+    expect(html).toContain('left:25%;width:25%');
+    expect(html).toContain('left:50%');
+    expect(html).not.toContain('backdrop-blur-sm');
   });
 
   it('renders shaded excluded regions and accessible trim handles when isTrimMode is true', () => {

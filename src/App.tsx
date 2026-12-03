@@ -74,6 +74,7 @@ export function App() {
   const [activeQuery, setActiveQuery] = useState<FetchOptions | null>(null);
   const [datasetMeta, setDatasetMeta] = useState<{
     taxonName?: string;
+    taxonRank?: string;
     placeName?: string;
   }>({});
   const [lastLoadedId, setLastLoadedId] = useState<number>(0);
@@ -208,6 +209,7 @@ export function App() {
     setActiveQuery(meta?.activeQuery ?? null);
     setDatasetMeta({
       taxonName: meta?.taxon?.name ?? hydratedFilters?.taxon?.name,
+      taxonRank: meta?.taxon?.rank ?? hydratedFilters?.taxon?.rank,
       placeName: meta?.place?.name ?? hydratedFilters?.place?.name,
     });
     setLastLoadedId(meta?.lastId ?? 0);
@@ -545,6 +547,9 @@ export function App() {
             sequenceType={sequenceType}
             sprites={sprites}
             username={username || ''}
+            taxonName={datasetMeta.taxonName}
+            taxonRank={datasetMeta.taxonRank}
+            placeName={datasetMeta.placeName}
             datasetLabel={datasetLabel}
             datasetSlug={datasetSlug}
             onBack={() => setStep('highlights')}

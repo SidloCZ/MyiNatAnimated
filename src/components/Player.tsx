@@ -34,6 +34,7 @@ import {
   computeSplitLayout,
   drawSplitPanel,
   renderDopamineFrame,
+  SplitIntroInfo,
 } from '../engine/dopamineCanvas';
 import {
   buildTimeline,
@@ -92,6 +93,9 @@ export interface PlayerProps {
   sequenceType?: 'observed' | 'created';
   sprites: PreloadedSprites;
   username: string;
+  taxonName?: string;
+  taxonRank?: string;
+  placeName?: string;
   datasetLabel?: string;
   datasetSlug?: string;
   onBack: () => void;
@@ -149,6 +153,55 @@ export function resolveEffectivePitch(
   enable3dBuildingsAndPitch: boolean
 ): number {
   return enable3dBuildingsAndPitch ? pitch : 0;
+}
+
+export interface CalendarSliceAction {
+  shouldApply: boolean;
+  nextSlice: TimelineSliceRange | null;
+  nextTrimMode: boolean;
+}
+
+export function resolveCalendarSliceAction(params: {
+  sortedObs: InatObservation[];
+  fromIso: string;
+  toIso: string;
+  sequenceType: 'observed' | 'created';
+  minDate?: string;
+  maxDate?: string;
+}): CalendarSliceAction {
+  const { sortedObs, fromIso, toIso, sequenceType, minDate, maxDate } = params;
+  const nextSlice = sliceFromDateRange(sortedObs, fromIso, toIso, sequenceType);
+  if (nextSlice !== null) {
+    return {
+      shouldApply: true,
+      nextSlice,
+      nextTrimMode: true,
+    };
+  }
+
+  const normalizedFrom = fromIso.trim();
+  const normalizedTo = toIso.trim();
+  const coversFullDataset =
+    Boolean(minDate) &&
+    Boolean(maxDate) &&
+    Boolean(normalizedFrom) &&
+    Boolean(normalizedTo) &&
+    normalizedFrom <= (minDate as string) &&
+    normalizedTo >= (maxDate as string);
+
+  if (coversFullDataset) {
+    return {
+      shouldApply: true,
+      nextSlice: null,
+      nextTrimMode: false,
+    };
+  }
+
+  return {
+    shouldApply: false,
+    nextSlice: null,
+    nextTrimMode: false,
+  };
 }
 
 export function isSimpleMapClick(dx: number, dy: number, elapsedMs: number): boolean {
@@ -231,6 +284,9 @@ export const Player: React.FC<PlayerProps> = ({
   sequenceType = 'observed',
   sprites,
   username,
+  taxonName,
+  taxonRank,
+  placeName,
   datasetLabel,
   datasetSlug,
   onBack,
@@ -496,7 +552,23 @@ export const Player: React.FC<PlayerProps> = ({
     return getPlaybackStatsAtTime(timeline.events, currentTime);
   }, [timeline.events, currentTime]);
 
-  // Active split-panel event & prefetch window (R2)
+  // Active split-panel event, intro summary & prefetch window (R2, Krok 12)
+  const splitIntroInfo = useMemo<SplitIntroInfo>(() => {
+    const trimmedUser = username.trim();
+    return {
+      username: trimmedUser || undefined,
+      taxonName: taxonName?.trim() || undefined,
+      taxonRank,
+      placeName: placeName?.trim() || undefined,
+      datasetLabel,
+      startDate: timeline.realStartDate,
+      endDate: timeline.realEndDate,
+      totalObservations: timeline.stats.totalObservations,
+      totalSpecies: timeline.stats.totalSpecies,
+      totalHighlights: timeline.events.filter((ev) => ev.isHighlight).length,
+    };
+  }, [username, taxonName, taxonRank, placeName, datasetLabel, timeline]);
+
   const activeSplitEvent = useMemo(() => {
     if (layoutMode !== 'split') return null;
     return getActiveSplitPhotoEvent(
@@ -789,6 +861,9 @@ export const Player: React.FC<PlayerProps> = ({
     };
   }, []);
 
+  // Last measured map container size to avoid redundant MapLibre/Canvas resizes on hover
+  const lastMapContainerSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+
   // Sync canvas size and viewport dimensions with map container
   const updateCanvasSize = useCallback(() => {
     const canvas = canvasRef.current;
@@ -797,8 +872,12 @@ export const Player: React.FC<PlayerProps> = ({
 
     const rect = container.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = rect.width * dpr;
-    canvas.height = rect.height * dpr;
+    const targetW = Math.round(rect.width * dpr);
+    const targetH = Math.round(rect.height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
 
     if (rect.width > 0 && rect.height > 0) {
       const nextW = Math.round(rect.width);
@@ -836,8 +915,17 @@ export const Player: React.FC<PlayerProps> = ({
           );
         }
       }
-      mapRef.current?.resize();
-      updateCanvasSize();
+      if (mapEl) {
+        const mRect = mapEl.getBoundingClientRect();
+        const mw = Math.round(mRect.width);
+        const mh = Math.round(mRect.height);
+        const prev = lastMapContainerSizeRef.current;
+        if (Math.abs(mw - prev.w) >= 1 || Math.abs(mh - prev.h) >= 1) {
+          lastMapContainerSizeRef.current = { w: mw, h: mh };
+          mapRef.current?.resize();
+          updateCanvasSize();
+        }
+      }
     });
 
     if (mapEl) observer.observe(mapEl);
@@ -993,7 +1081,10 @@ export const Player: React.FC<PlayerProps> = ({
 
   // Apply slice changes from Calendar or Scrubber Trim cleanly (R6)
   const applyTimelineSlice = useCallback(
-    (nextSlice: TimelineSliceRange | null) => {
+    (
+      nextSlice: TimelineSliceRange | null,
+      options?: { syncTrimMode?: 'auto' | 'keep' }
+    ) => {
       const normalized =
         nextSlice &&
         sortedBaseObservations.length > 0 &&
@@ -1003,6 +1094,9 @@ export const Player: React.FC<PlayerProps> = ({
           : nextSlice;
 
       setActiveSlice(normalized);
+      if (options?.syncTrimMode !== 'keep') {
+        setIsTrimMode(normalized !== null);
+      }
       setIsPlaying(false);
       setInspectedEvent(null);
       setIsHoveringObs(false);
@@ -1339,6 +1433,20 @@ export const Player: React.FC<PlayerProps> = ({
       targetCtx.clip();
       targetCtx.translate(mapRect.x, mapRect.y);
 
+      const exportStats = getPlaybackStatsAtTime(exportTl.events, timeSec);
+      const exportIntroInfo: SplitIntroInfo = {
+        username: username.trim() || undefined,
+        taxonName: taxonName?.trim() || undefined,
+        taxonRank,
+        placeName: placeName?.trim() || undefined,
+        datasetLabel,
+        startDate: exportTl.realStartDate,
+        endDate: exportTl.realEndDate,
+        totalObservations: exportTl.stats.totalObservations,
+        totalSpecies: exportTl.stats.totalSpecies,
+        totalHighlights: exportTl.events.filter((ev) => ev.isHighlight).length,
+      };
+
       renderDopamineFrame({
         ctx: targetCtx,
         width: mapRect.w,
@@ -1365,6 +1473,7 @@ export const Player: React.FC<PlayerProps> = ({
         sprites,
         isExport: true,
         hideHighlightCard: true,
+        hideExportHud: true,
         aspectRatio: exportRatio,
         locale: localeRef.current,
         mapStyle: activeStyle,
@@ -1372,7 +1481,7 @@ export const Player: React.FC<PlayerProps> = ({
 
       targetCtx.restore();
 
-      // 3. Draw split photo + metadata panel into photoRect
+      // 3. Draw split photo + metadata panel into photoRect (with bottom-left text-only HUD)
       drawSplitPanel(
         targetCtx,
         photoRect,
@@ -1380,7 +1489,17 @@ export const Player: React.FC<PlayerProps> = ({
         loadedPhotoImg,
         sprites,
         localeRef.current,
-        exportRatio
+        exportRatio,
+        {
+          introInfo: exportIntroInfo,
+          exportStats: {
+            dateStr: exportStats.dateStr,
+            obsCount: exportStats.obsCount,
+            totalObservations: exportTl.stats.totalObservations,
+            speciesCount: exportStats.speciesCount,
+          },
+          photoScope: exportScope,
+        }
       );
       return;
     }
@@ -2144,6 +2263,7 @@ export const Player: React.FC<PlayerProps> = ({
             photoQuality={splitPhotoQuality}
             locale={locale}
             isPortraitStack={isPortraitStack}
+            introInfo={splitIntroInfo}
             className={
               isPortraitStack
                 ? 'w-full h-[42%] shrink-0 z-10'
@@ -2197,6 +2317,181 @@ export const Player: React.FC<PlayerProps> = ({
               </div>
             </div>
           )}
+
+          {/* Top Header Overlay Bar (scoped to map pane so it never obstructs SplitPhotoPanel) */}
+          <div className="absolute top-3 left-3 right-3 sm:top-4 sm:left-4 sm:right-4 flex items-center justify-between pointer-events-none z-30 gap-2">
+            <div className="flex items-center gap-2 pointer-events-auto min-w-0">
+              <button
+                type="button"
+                onClick={onBack}
+                className="h-9 flex items-center gap-1.5 px-3 rounded-xl bg-slate-900/80 hover:bg-slate-900 text-slate-200 hover:text-white border border-slate-800 backdrop-blur-md text-xs font-semibold transition cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                {t.backBtn}
+              </button>
+              {layoutMode !== 'split' && (
+                <div className="h-9 px-3 rounded-xl bg-slate-900/90 border border-slate-700/80 backdrop-blur-md text-xs font-medium hidden sm:flex items-center shadow max-w-[14rem] truncate">
+                  {username.trim() ? (
+                    <>
+                      <span className="text-slate-300">{t.userPrefix}</span>{' '}
+                      <span className="text-white font-bold ml-1 truncate">{username}</span>
+                    </>
+                  ) : (
+                    <span
+                      className="text-white font-bold truncate"
+                      title={datasetLabel || t.allObservationsLabel}
+                    >
+                      {datasetLabel || t.allObservationsLabel}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Center Clickable Date Calendar Button (R6) */}
+            {currentStats.dateStr && (
+              <div className="relative pointer-events-auto shrink-0" ref={calendarMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setIsCalendarOpen((open) => !open)}
+                  aria-expanded={isCalendarOpen}
+                  aria-haspopup="dialog"
+                  title={t.calendarFilterTooltip}
+                  className={`h-9 flex items-center gap-1.5 px-2.5 sm:px-3 rounded-xl border shadow-md backdrop-blur-md transition cursor-pointer ${
+                    activeSlice
+                      ? 'bg-slate-900/95 border-emerald-500/60 text-white'
+                      : 'bg-slate-900/90 border-slate-800 hover:border-slate-700 text-white'
+                  }`}
+                >
+                  <Calendar className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span className="text-xs sm:text-sm font-bold tracking-wide whitespace-nowrap">
+                    {formatLocalizedDate(currentStats.dateStr, locale)}
+                  </span>
+                  {activeSlice && (
+                    <span
+                      className={`${
+                        layoutMode === 'split' ? 'hidden xl:inline-flex' : 'hidden md:inline-flex'
+                      } items-center px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-xs font-semibold`}
+                    >
+                      {t.activeDateFilterBadge}
+                    </span>
+                  )}
+                </button>
+
+                {isCalendarOpen && sortedBaseObservations.length > 0 && (
+                  <div
+                    role="dialog"
+                    aria-label={t.calendarFilterTooltip}
+                    className="absolute top-full left-1/2 -translate-x-1/2 mt-2 z-40 w-[330px] max-w-[calc(100vw-2rem)]"
+                  >
+                    <DateRangeCalendar
+                      dateFrom={activeDateRange.from}
+                      dateTo={activeDateRange.to}
+                      activeField="from"
+                      onSelectDate={(_field, dateStr) => {
+                        const action = resolveCalendarSliceAction({
+                          sortedObs: sortedBaseObservations,
+                          fromIso: dateStr,
+                          toIso: dateStr,
+                          sequenceType,
+                          minDate: datasetBounds.minDate,
+                          maxDate: datasetBounds.maxDate,
+                        });
+                        if (action.shouldApply) {
+                          applyTimelineSlice(action.nextSlice);
+                        }
+                      }}
+                      onSelectRange={(fromStr, toStr) => {
+                        const action = resolveCalendarSliceAction({
+                          sortedObs: sortedBaseObservations,
+                          fromIso: fromStr,
+                          toIso: toStr,
+                          sequenceType,
+                          minDate: datasetBounds.minDate,
+                          maxDate: datasetBounds.maxDate,
+                        });
+                        if (action.shouldApply) {
+                          applyTimelineSlice(action.nextSlice);
+                        }
+                      }}
+                      onClear={() => applyTimelineSlice(null)}
+                      onResetRange={() => applyTimelineSlice(null)}
+                      resetLabel={t.resetRangeBtn}
+                      onClose={() => setIsCalendarOpen(false)}
+                      locale={locale}
+                      minDate={datasetBounds.minDate || undefined}
+                      maxDate={datasetBounds.maxDate || undefined}
+                      availableDates={datasetBounds.availableDates}
+                      observationCountsByDate={datasetBounds.countsByDate}
+                      singleClickSelectsDay
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+              {isFullscreen && (
+                <>
+                  <TimingControlsPopover
+                    value={pacingSettings}
+                    autoPreset={autoPreset}
+                    totalDuration={timeline.duration}
+                    onChange={handlePacingChange}
+                    onOpenChange={setIsPacingMenuOpen}
+                    disabled={isFlyingBack}
+                    locale={locale}
+                    placement="bottom"
+                    soundSet={soundSet}
+                    onSoundSetChange={handleSoundSetChange}
+                  />
+                  {renderMapStyleControl('bottom')}
+                </>
+              )}
+
+              {/* Dynamic observation and species counters */}
+              <div className="h-9 flex items-center gap-2 sm:gap-3 px-2.5 sm:px-3 rounded-xl bg-slate-900/90 border border-slate-700/80 backdrop-blur-md text-xs shadow">
+                <div className="text-slate-300 flex items-center gap-1 sm:gap-1.5">
+                  <span
+                    className={`${
+                      layoutMode === 'split' ? 'hidden xl:inline' : 'hidden sm:inline'
+                    } font-medium text-slate-300`}
+                  >
+                    {t.observationsLabel}
+                  </span>
+                  <span className="text-white font-bold text-xs sm:text-sm tabular-nums">
+                    {currentStats.obsCount}
+                  </span>
+                  <span className="text-slate-300 text-xs sm:text-sm font-semibold tabular-nums">
+                    /&nbsp;{timeline.stats.totalObservations}
+                  </span>
+                </div>
+                <div className="text-slate-300 flex items-center gap-1 sm:gap-1.5">
+                  <span
+                    className={`${
+                      layoutMode === 'split' ? 'hidden xl:inline' : 'hidden sm:inline'
+                    } font-medium text-slate-300`}
+                  >
+                    {t.speciesLabel}
+                  </span>
+                  <span className="text-emerald-400 font-bold text-xs sm:text-sm tabular-nums">
+                    {currentStats.speciesCount}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsExportOpen(true)}
+                className="h-9 flex items-center gap-1.5 px-2.5 sm:px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold shadow-md transition cursor-pointer shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span className={layoutMode === 'split' ? 'hidden lg:inline' : 'hidden sm:inline'}>
+                  {t.exportBtn}
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* Map Tile Preload / Warmup Overlay */}
@@ -2242,153 +2537,6 @@ export const Player: React.FC<PlayerProps> = ({
             </div>
           </div>
         )}
-
-        {/* Top Header Overlay Bar */}
-        <div className="absolute top-4 left-4 right-4 flex items-center justify-between pointer-events-none z-30 gap-2">
-          <div className="flex items-center gap-2 pointer-events-auto min-w-0">
-            <button
-              type="button"
-              onClick={onBack}
-              className="h-9 flex items-center gap-1.5 px-3 rounded-xl bg-slate-900/80 hover:bg-slate-900 text-slate-200 hover:text-white border border-slate-800 backdrop-blur-md text-xs font-semibold transition cursor-pointer shrink-0"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              {t.backBtn}
-            </button>
-            <div className="h-9 px-3 rounded-xl bg-slate-900/90 border border-slate-700/80 backdrop-blur-md text-xs font-medium hidden sm:flex items-center shadow max-w-[14rem] truncate">
-              {username.trim() ? (
-                <>
-                  <span className="text-slate-300">{t.userPrefix}</span>{' '}
-                  <span className="text-white font-bold ml-1 truncate">{username}</span>
-                </>
-              ) : (
-                <span
-                  className="text-white font-bold truncate"
-                  title={datasetLabel || t.allObservationsLabel}
-                >
-                  {datasetLabel || t.allObservationsLabel}
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Center Clickable Date Calendar Button (R6) */}
-          {currentStats.dateStr && (
-            <div className="relative pointer-events-auto" ref={calendarMenuRef}>
-              <button
-                type="button"
-                onClick={() => setIsCalendarOpen((open) => !open)}
-                aria-expanded={isCalendarOpen}
-                aria-haspopup="dialog"
-                title={t.calendarFilterTooltip}
-                className={`h-9 flex items-center gap-1.5 px-3 rounded-xl border shadow-md backdrop-blur-md transition cursor-pointer ${
-                  activeSlice
-                    ? 'bg-slate-900/95 border-emerald-500/60 text-white'
-                    : 'bg-slate-900/90 border-slate-800 hover:border-slate-700 text-white'
-                }`}
-              >
-                <Calendar className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span className="text-xs sm:text-sm font-bold tracking-wide whitespace-nowrap">
-                  {formatLocalizedDate(currentStats.dateStr, locale)}
-                </span>
-                {activeSlice && (
-                  <span className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-xs font-semibold">
-                    {t.activeDateFilterBadge}
-                  </span>
-                )}
-              </button>
-
-              {isCalendarOpen && sortedBaseObservations.length > 0 && (
-                <div
-                  role="dialog"
-                  aria-label={t.calendarFilterTooltip}
-                  className="absolute top-full left-1/2 -translate-x-1/2 mt-2 z-40 w-[340px] max-w-[calc(100vw-2rem)]"
-                >
-                  <DateRangeCalendar
-                    dateFrom={activeDateRange.from}
-                    dateTo={activeDateRange.to}
-                    activeField="from"
-                    onSelectDate={(_field, dateStr) => {
-                      const nextSlice = sliceFromDateRange(
-                        sortedBaseObservations,
-                        dateStr,
-                        dateStr,
-                        sequenceType
-                      );
-                      applyTimelineSlice(nextSlice);
-                    }}
-                    onSelectRange={(fromStr, toStr) => {
-                      const nextSlice = sliceFromDateRange(
-                        sortedBaseObservations,
-                        fromStr,
-                        toStr,
-                        sequenceType
-                      );
-                      applyTimelineSlice(nextSlice);
-                    }}
-                    onClear={() => applyTimelineSlice(null)}
-                    onResetRange={() => applyTimelineSlice(null)}
-                    resetLabel={t.resetRangeBtn}
-                    onClose={() => setIsCalendarOpen(false)}
-                    locale={locale}
-                    minDate={datasetBounds.minDate || undefined}
-                    maxDate={datasetBounds.maxDate || undefined}
-                    availableDates={datasetBounds.availableDates}
-                    observationCountsByDate={datasetBounds.countsByDate}
-                    singleClickSelectsDay
-                  />
-                </div>
-              )}
-            </div>
-          )}
-
-          <div className="flex items-center gap-2 pointer-events-auto">
-            {isFullscreen && (
-              <>
-                <TimingControlsPopover
-                  value={pacingSettings}
-                  autoPreset={autoPreset}
-                  totalDuration={timeline.duration}
-                  onChange={handlePacingChange}
-                  onOpenChange={setIsPacingMenuOpen}
-                  disabled={isFlyingBack}
-                  locale={locale}
-                  placement="bottom"
-                  soundSet={soundSet}
-                  onSoundSetChange={handleSoundSetChange}
-                />
-                {renderMapStyleControl('bottom')}
-              </>
-            )}
-
-            {/* Dynamic observation and species counters */}
-            <div className="h-9 flex items-center gap-3 px-3 rounded-xl bg-slate-900/90 border border-slate-700/80 backdrop-blur-md text-xs shadow">
-              <div className="text-slate-300 flex items-center gap-1.5">
-                <span className="hidden sm:inline font-medium text-slate-300">{t.observationsLabel}</span>
-                <span className="text-white font-bold text-xs sm:text-sm tabular-nums">
-                  {currentStats.obsCount}
-                </span>
-                <span className="text-slate-300 text-xs sm:text-sm font-semibold tabular-nums">
-                  /&nbsp;{timeline.stats.totalObservations}
-                </span>
-              </div>
-              <div className="text-slate-300 flex items-center gap-1.5">
-                <span className="hidden sm:inline font-medium text-slate-300">{t.speciesLabel}</span>
-                <span className="text-emerald-400 font-bold text-xs sm:text-sm tabular-nums">
-                  {currentStats.speciesCount}
-                </span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setIsExportOpen(true)}
-              className="h-9 flex items-center gap-1.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold shadow-md transition cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{t.exportBtn}</span>
-            </button>
-          </div>
-        </div>
       </div>
 
       {/* Floating Bottom Player Controls */}
@@ -2418,7 +2566,7 @@ export const Player: React.FC<PlayerProps> = ({
                   startRatio,
                   endRatio
                 );
-                applyTimelineSlice(nextSlice);
+                applyTimelineSlice(nextSlice, { syncTrimMode: 'keep' });
               }}
             />
           </div>

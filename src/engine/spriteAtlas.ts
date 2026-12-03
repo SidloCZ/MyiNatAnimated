@@ -1,38 +1,48 @@
 import { SVG_ELEMENTS, TaxonVisual } from '../assets/icons/taxaIcons';
+import { buildAppLogoSvg } from '../components/AppLogo';
 
 export interface PreloadedSprites {
   taxa: Map<string, HTMLCanvasElement>;
   star: HTMLCanvasElement;
   comment: HTMLCanvasElement;
   photos: Map<number, HTMLImageElement>;
+  logo?: HTMLCanvasElement;
 }
 
-export function renderSvgToCanvasAsync(svgInner: string, fillColor: string, size = 64): Promise<HTMLCanvasElement> {
+export function renderRawSvgToCanvasAsync(
+  svgMarkup: string,
+  width: number,
+  height: number
+): Promise<HTMLCanvasElement> {
   return new Promise((resolve) => {
     if (typeof document === 'undefined') {
-      resolve({ width: size, height: size } as unknown as HTMLCanvasElement);
+      resolve({ width, height } as unknown as HTMLCanvasElement);
       return;
     }
     const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
+    canvas.width = width;
+    canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
       resolve(canvas);
       return;
     }
 
-    const fullSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${size}" height="${size}" fill="${fillColor}">${svgInner}</svg>`;
     const img = new Image();
     img.onload = () => {
-      ctx.drawImage(img, 0, 0, size, size);
+      ctx.drawImage(img, 0, 0, width, height);
       resolve(canvas);
     };
     img.onerror = () => {
       resolve(canvas);
     };
-    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(fullSvg);
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgMarkup);
   });
+}
+
+export function renderSvgToCanvasAsync(svgInner: string, fillColor: string, size = 64): Promise<HTMLCanvasElement> {
+  const fullSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${size}" height="${size}" fill="${fillColor}">${svgInner}</svg>`;
+  return renderRawSvgToCanvasAsync(fullSvg, size, size);
 }
 
 /**
@@ -81,9 +91,10 @@ export async function preloadSprites(
     taxaMap.set(v.key, canvas);
   }
 
-  // Render star and comment icons
+  // Render star, comment, and app logo icons
   const starCanvas = await renderSvgToCanvasAsync(SVG_ELEMENTS.star || '', '#ffb300', 64);
   const commentCanvas = await renderSvgToCanvasAsync(SVG_ELEMENTS.comment || '', '#00e5ff', 64);
+  const logoCanvas = await renderRawSvgToCanvasAsync(buildAppLogoSvg('#74ac00', 128, 113), 128, 113);
 
   // Preload highlight photos with bounded worker pool (max 6 concurrent requests)
   const photoMap = new Map<number, HTMLImageElement>();
@@ -125,5 +136,6 @@ export async function preloadSprites(
     star: starCanvas,
     comment: commentCanvas,
     photos: photoMap,
+    logo: logoCanvas,
   };
 }

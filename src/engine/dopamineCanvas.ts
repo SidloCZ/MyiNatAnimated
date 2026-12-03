@@ -1,5 +1,5 @@
 import { TimelineData, ObsEvent } from '../types/timeline';
-import { VideoAspectRatio } from '../types/export';
+import { SplitPhotoScope, VideoAspectRatio } from '../types/export';
 import { PreloadedSprites } from './spriteAtlas';
 import { getPlaybackStatsAtTime } from './timelineBuilder';
 import { Language, formatLocalizedDate, translations } from '../i18n/translations';
@@ -21,6 +21,32 @@ export interface SplitLayoutGeometry {
   direction: 'horizontal' | 'vertical';
   photoRect: SplitPanelRect;
   mapRect: SplitPanelRect;
+}
+
+export interface SplitIntroInfo {
+  username?: string;
+  taxonName?: string;
+  taxonRank?: string;
+  placeName?: string;
+  datasetLabel?: string;
+  startDate?: string;
+  endDate?: string;
+  totalObservations: number;
+  totalSpecies: number;
+  totalHighlights?: number;
+}
+
+export interface SplitPanelExportStats {
+  dateStr: string;
+  obsCount: number;
+  totalObservations: number;
+  speciesCount: number;
+}
+
+export interface SplitPanelDrawOptions {
+  introInfo?: SplitIntroInfo;
+  exportStats?: SplitPanelExportStats;
+  photoScope?: SplitPhotoScope;
 }
 
 export function computeSplitLayout(
@@ -60,6 +86,7 @@ export interface DopamineRenderOptions {
   uiScale?: number;
   locale?: Language;
   hideHighlightCard?: boolean;
+  hideExportHud?: boolean;
   mapStyle?: string;
 }
 
@@ -282,7 +309,7 @@ export function renderDopamineFrame(options: DopamineRenderOptions) {
   }
 
   // 7. Embedded HUD on export (date ticker and dynamic observation/species counters)
-  if (options.isExport) {
+  if (options.isExport && !options.hideExportHud) {
     const stats = getPlaybackStatsAtTime(timeline.events, t);
     drawExportHud(
       ctx,
@@ -488,10 +515,20 @@ export function drawSplitPanel(
   photoImg: HTMLImageElement | null | undefined,
   sprites?: PreloadedSprites,
   locale: Language = 'en',
-  aspectRatio: VideoAspectRatio = '16:9'
+  aspectRatio: VideoAspectRatio = '16:9',
+  options?: SplitPanelDrawOptions
 ): void {
   const t = translations[locale];
   const scale = Math.max(0.7, Math.min(1.6, Math.min(rect.w, rect.h) / 420));
+  const exportStats = options?.exportStats;
+  const photoScope: SplitPhotoScope = options?.photoScope ?? 'highlights';
+  const showFooterDate =
+    Boolean(exportStats && photoScope === 'highlights' && exportStats.dateStr);
+  const footerFontSize = Math.round(13.5 * scale);
+  const footerLineGap = Math.round(footerFontSize * 1.38);
+  const footerReserveH = exportStats
+    ? Math.round((showFooterDate ? footerLineGap * 2 : footerLineGap) + 14 * scale)
+    : 0;
 
   ctx.save();
   ctx.beginPath();
@@ -518,56 +555,45 @@ export function drawSplitPanel(
   const pad = Math.round(18 * scale);
 
   if (!event) {
-    // Waiting / intro card before first highlight
-    const cardW = rect.w - pad * 2;
-    const cardH = Math.min(rect.h - pad * 2, Math.round(200 * scale));
-    const cardX = rect.x + pad;
-    const cardY = rect.y + Math.round((rect.h - cardH) / 2);
-
-    ctx.fillStyle = 'rgba(30, 41, 59, 0.72)';
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
-    ctx.lineWidth = Math.max(1, scale);
-    roundRect(ctx, cardX, cardY, cardW, cardH, 14 * scale);
-    ctx.fill();
-    ctx.stroke();
-
-    // Accent emerald pill
-    ctx.fillStyle = '#74ac00';
-    roundRect(ctx, cardX + pad, cardY + pad, 36 * scale, 6 * scale, 3 * scale);
-    ctx.fill();
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `bold ${Math.round(17 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-    ctx.fillText(
-      truncateText(ctx, t.splitWaitingTitle, cardW - pad * 2),
-      cardX + pad,
-      cardY + pad + Math.round(28 * scale)
-    );
-
-    ctx.fillStyle = '#cbd5e1';
-    ctx.font = `${Math.round(13 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-    drawWrappedText(
+    drawSplitIntroCard(
       ctx,
-      t.splitWaitingDesc,
-      cardX + pad,
-      cardY + pad + Math.round(52 * scale),
-      cardW - pad * 2,
-      Math.round(18 * scale),
-      4
+      {
+        x: rect.x,
+        y: rect.y,
+        w: rect.w,
+        h: Math.max(80, rect.h - footerReserveH),
+      },
+      sprites,
+      locale,
+      scale,
+      pad,
+      options?.introInfo
     );
-
+    if (exportStats) {
+      drawSplitBottomLeftStats(
+        ctx,
+        rect,
+        exportStats,
+        photoScope,
+        locale,
+        pad,
+        footerFontSize,
+        footerLineGap
+      );
+    }
     ctx.restore();
     return;
   }
 
-  // Compute photo box and metadata box inside rect
+  // Compute photo box and metadata box inside rect (leaving room for export footer stats if present)
+  const usableH = Math.max(80, rect.h - footerReserveH);
   const isVerticalTopBar = aspectRatio === '9:16' && rect.w > rect.h * 1.1;
   let photoBox: SplitPanelRect;
   let metaBox: SplitPanelRect;
 
   if (isVerticalTopBar) {
     const photoW = Math.round((rect.w - pad * 3) * 0.54);
-    const innerH = rect.h - pad * 2;
+    const innerH = usableH - pad * 2;
     photoBox = { x: rect.x + pad, y: rect.y + pad, w: photoW, h: innerH };
     metaBox = {
       x: rect.x + pad * 2 + photoW,
@@ -576,14 +602,14 @@ export function drawSplitPanel(
       h: innerH,
     };
   } else {
-    const photoH = Math.round((rect.h - pad * 3) * 0.64);
+    const photoH = Math.round((usableH - pad * 3) * 0.64);
     const innerW = rect.w - pad * 2;
     photoBox = { x: rect.x + pad, y: rect.y + pad, w: innerW, h: photoH };
     metaBox = {
       x: rect.x + pad,
       y: rect.y + pad * 2 + photoH,
       w: innerW,
-      h: rect.h - pad * 3 - photoH,
+      h: Math.max(40, usableH - pad * 3 - photoH),
     };
   }
 
@@ -699,6 +725,220 @@ export function drawSplitPanel(
     ctx.fillText(`${event.commentsCount}`, badgeX + iconSize + 5 * scale, badgeTop + iconSize - 2 * scale);
   }
 
+  // 3. Bottom-left text-only HUD on export (never wrapped in a box)
+  if (exportStats) {
+    drawSplitBottomLeftStats(
+      ctx,
+      rect,
+      exportStats,
+      photoScope,
+      locale,
+      pad,
+      footerFontSize,
+      footerLineGap
+    );
+  }
+
+  ctx.restore();
+}
+
+function drawSplitIntroCard(
+  ctx: CanvasRenderingContext2D,
+  area: SplitPanelRect,
+  sprites: PreloadedSprites | undefined,
+  locale: Language,
+  scale: number,
+  pad: number,
+  introInfo?: SplitIntroInfo
+): void {
+  const t = translations[locale];
+  const cardW = Math.max(120, area.w - pad * 2);
+  const maxCardH = Math.max(100, area.h - pad * 2);
+  const cardH = Math.min(maxCardH, Math.round(320 * scale));
+  const cardX = area.x + pad;
+  const cardY = area.y + Math.max(pad, Math.round((area.h - cardH) / 2));
+  const innerPad = Math.round(16 * scale);
+  const contentMaxW = Math.max(60, cardW - innerPad * 2);
+
+  ctx.fillStyle = 'rgba(30, 41, 59, 0.78)';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+  ctx.lineWidth = Math.max(1, scale);
+  roundRect(ctx, cardX, cardY, cardW, cardH, 14 * scale);
+  ctx.fill();
+  ctx.stroke();
+
+  let cursorY = cardY + innerPad;
+
+  // Header: SVG Logo + MyiNatAnimated + short description
+  const logoH = Math.round(30 * scale);
+  const logoW = Math.round(logoH * (1435 / 1270));
+  if (sprites?.logo) {
+    ctx.drawImage(sprites.logo, cardX + innerPad, cursorY, logoW, logoH);
+  } else {
+    ctx.fillStyle = '#74ac00';
+    roundRect(ctx, cardX + innerPad, cursorY + logoH * 0.35, logoW, Math.round(7 * scale), 3 * scale);
+    ctx.fill();
+  }
+
+  const titleX = cardX + innerPad + logoW + Math.round(10 * scale);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `bold ${Math.round(17 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+  ctx.fillText(truncateText(ctx, t.appTitle, cardX + cardW - innerPad - titleX), titleX, cursorY + Math.round(21 * scale));
+
+  cursorY += logoH + Math.round(12 * scale);
+
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = `${Math.round(12.5 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+  const taglineLines = drawWrappedText(
+    ctx,
+    t.introAppTagline,
+    cardX + innerPad,
+    cursorY,
+    contentMaxW,
+    Math.round(17 * scale),
+    2
+  );
+  cursorY += taglineLines * Math.round(17 * scale) + Math.round(6 * scale);
+
+  // Subtle divider
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+  ctx.lineWidth = Math.max(1, 0.8 * scale);
+  ctx.beginPath();
+  ctx.moveTo(cardX + innerPad, cursorY);
+  ctx.lineTo(cardX + cardW - innerPad, cursorY);
+  ctx.stroke();
+  cursorY += Math.round(16 * scale);
+
+  // Dataset summary
+  if (introInfo) {
+    const labelFont = `600 ${Math.round(11.5 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    const valFont = `${Math.round(12.5 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    const rowGap = Math.round(18 * scale);
+    const maxCreditY = cardY + cardH - innerPad - Math.round(14 * scale);
+
+    const drawMetaRow = (label: string, value: string, italic = false) => {
+      if (!value || cursorY > maxCreditY) return;
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = labelFont;
+      const lbl = `${label}: `;
+      ctx.fillText(lbl, cardX + innerPad, cursorY);
+      const lblW = ctx.measureText(lbl).width;
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = italic
+        ? `italic ${Math.round(12.5 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`
+        : valFont;
+      ctx.fillText(truncateText(ctx, value, Math.max(20, contentMaxW - lblW)), cardX + innerPad + lblW, cursorY);
+      cursorY += rowGap;
+    };
+
+    if (introInfo.username?.trim()) {
+      drawMetaRow(t.introUserLabel, `@${introInfo.username.trim()}`);
+    }
+    if (introInfo.taxonName?.trim()) {
+      drawMetaRow(
+        t.introTaxonLabel,
+        introInfo.taxonName.trim(),
+        isItalicTaxonRank(introInfo.taxonRank)
+      );
+    }
+    if (introInfo.placeName?.trim()) {
+      drawMetaRow(t.introPlaceLabel, introInfo.placeName.trim());
+    }
+    if (!introInfo.username?.trim() && !introInfo.taxonName?.trim() && !introInfo.placeName?.trim() && introInfo.datasetLabel) {
+      drawMetaRow(t.introDatasetSummaryLabel, introInfo.datasetLabel);
+    }
+
+    const startFmt = introInfo.startDate ? formatLocalizedDate(introInfo.startDate, locale) : '';
+    const endFmt = introInfo.endDate ? formatLocalizedDate(introInfo.endDate, locale) : '';
+    if (startFmt || endFmt) {
+      const periodText = startFmt && endFmt && startFmt !== endFmt ? `${startFmt} – ${endFmt}` : startFmt || endFmt;
+      drawMetaRow(t.introPeriodLabel, periodText);
+    }
+
+    if (cursorY <= maxCreditY) {
+      const obsWord = t.hudObsLabel.replace(/:\s*$/, '');
+      const spWord = t.hudSpeciesLabel.replace(/:\s*$/, '');
+      const parts = [
+        `${obsWord}: ${introInfo.totalObservations}`,
+        `${spWord}: ${introInfo.totalSpecies}`,
+      ];
+      if (typeof introInfo.totalHighlights === 'number' && introInfo.totalHighlights > 0) {
+        parts.push(`${t.introHighlightsLabel}: ${introInfo.totalHighlights}`);
+      }
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = `600 ${Math.round(12 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+      ctx.fillText(truncateText(ctx, parts.join(' · '), contentMaxW), cardX + innerPad, cursorY);
+    }
+  }
+
+  // Author credit + URL at card bottom
+  const creditText = `${t.introAuthorCredit} · ${t.introProjectUrl}`;
+  ctx.fillStyle = '#87c400';
+  ctx.font = `600 ${Math.round(11.5 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+  ctx.fillText(
+    truncateText(ctx, creditText, contentMaxW),
+    cardX + innerPad,
+    cardY + cardH - innerPad
+  );
+}
+
+function drawSplitBottomLeftStats(
+  ctx: CanvasRenderingContext2D,
+  rect: SplitPanelRect,
+  stats: SplitPanelExportStats,
+  photoScope: SplitPhotoScope,
+  locale: Language,
+  pad: number,
+  fontSize: number,
+  lineGap: number
+): void {
+  const t = translations[locale];
+  const showDate = photoScope === 'highlights' && Boolean(stats.dateStr);
+  const formattedDate = showDate ? formatLocalizedDate(stats.dateStr, locale) : '';
+  const hasDateLine = showDate && Boolean(formattedDate);
+
+  const bottomY = rect.y + rect.h - Math.max(10, Math.round(pad * 0.72));
+  const statsY = bottomY;
+  const dateY = bottomY - lineGap;
+  const leftX = rect.x + pad;
+
+  const baseFont = `${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+  const boldFont = `bold ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+
+  ctx.save();
+  if (hasDateLine) {
+    ctx.fillStyle = '#ffffff';
+    ctx.font = boldFont;
+    ctx.fillText(formattedDate, leftX, dateY);
+  }
+
+  const obsLabel = t.hudObsLabel;
+  const obsValue = `${stats.obsCount} / ${stats.totalObservations}`;
+  const speciesLabel = t.hudSpeciesLabel;
+  const speciesValue = `${stats.speciesCount}`;
+  const spaceW = Math.round(fontSize * 0.35);
+  const groupGap = Math.round(fontSize * 0.9);
+
+  let cx = leftX;
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = baseFont;
+  ctx.fillText(obsLabel, cx, statsY);
+  cx += ctx.measureText(obsLabel).width + spaceW;
+
+  ctx.fillStyle = '#f1f5f9';
+  ctx.font = boldFont;
+  ctx.fillText(obsValue, cx, statsY);
+  cx += ctx.measureText(obsValue).width + groupGap;
+
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = baseFont;
+  ctx.fillText(speciesLabel, cx, statsY);
+  cx += ctx.measureText(speciesLabel).width + spaceW;
+
+  ctx.fillStyle = '#74ac00';
+  ctx.font = boldFont;
+  ctx.fillText(speciesValue, cx, statsY);
   ctx.restore();
 }
 
@@ -710,7 +950,7 @@ function drawWrappedText(
   maxWidth: number,
   lineHeight: number,
   maxLines: number
-) {
+): number {
   const words = text.split(/\s+/);
   let line = '';
   let lineIdx = 0;
@@ -720,7 +960,7 @@ function drawWrappedText(
     if (ctx.measureText(testLine).width > maxWidth && line) {
       if (lineIdx + 1 >= maxLines) {
         ctx.fillText(truncateText(ctx, `${line} ${words[i]}`, maxWidth), x, y + lineIdx * lineHeight);
-        return;
+        return lineIdx + 1;
       }
       ctx.fillText(line, x, y + lineIdx * lineHeight);
       line = words[i];
@@ -731,7 +971,9 @@ function drawWrappedText(
   }
   if (line && lineIdx < maxLines) {
     ctx.fillText(truncateText(ctx, line, maxWidth), x, y + lineIdx * lineHeight);
+    return lineIdx + 1;
   }
+  return lineIdx;
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {

@@ -272,7 +272,8 @@ export function buildTimeline(
         const targetPanSec = calculateLocalPanDuration(
           dist,
           stepEffectiveZoom,
-          flightSpeedMultiplier
+          flightSpeedMultiplier,
+          viewportWidth
         );
         const panDuration =
           targetPanSec > 0 ? Math.max(0, targetPanSec - actualStep) : 0;

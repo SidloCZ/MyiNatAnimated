@@ -46,26 +46,56 @@ function makeEvent(options: {
 }
 
 describe('SplitPhotoPanel', () => {
-  it('renders clean waiting card before first highlight and no-photo card when scope is all', () => {
-    const waitingHtml = renderToStaticMarkup(
+  it('renders MyiNatAnimated intro card before first highlight/photo with logo, dataset summary, and SidloCZ credit', () => {
+    const introHtmlEn = renderToStaticMarkup(
       React.createElement(SplitPhotoPanel, {
         event: null,
         photoScope: 'highlights',
         locale: 'en',
+        introInfo: {
+          username: 'antsczech',
+          taxonName: 'Formica rufa',
+          taxonRank: 'species',
+          placeName: 'Czechia',
+          startDate: '2024-06-01',
+          endDate: '2024-07-01',
+          totalObservations: 120,
+          totalSpecies: 34,
+          totalHighlights: 6,
+        },
       })
     );
-    expect(waitingHtml).toContain('Waiting for first highlight');
-    expect(EMOJI_REGEX.test(waitingHtml)).toBe(false);
+    expect(introHtmlEn).toContain('<svg');
+    expect(introHtmlEn).toContain('MyiNatAnimated');
+    expect(introHtmlEn).toContain('Animated map stories from iNaturalist observations');
+    expect(introHtmlEn).toContain('@antsczech');
+    expect(introHtmlEn).toContain('Formica rufa');
+    expect(introHtmlEn).toContain('italic');
+    expect(introHtmlEn).not.toContain('capitalize');
+    expect(introHtmlEn).toContain('Created by SidloCZ');
+    expect(introHtmlEn).toContain('sidlocz.github.io/MyiNatAnimated');
+    expect(introHtmlEn).not.toContain('Waiting for first highlight');
+    expect(EMOJI_REGEX.test(introHtmlEn)).toBe(false);
 
-    const noPhotoHtml = renderToStaticMarkup(
+    const introHtmlCs = renderToStaticMarkup(
       React.createElement(SplitPhotoPanel, {
         event: null,
         photoScope: 'all',
         locale: 'cs',
+        introInfo: {
+          datasetLabel: 'Formicidae · Czechia',
+          taxonName: 'Formicidae',
+          taxonRank: 'family',
+          totalObservations: 45,
+          totalSpecies: 12,
+        },
       })
     );
-    expect(noPhotoHtml).toContain('Pozorování bez fotografie');
-    expect(EMOJI_REGEX.test(noPhotoHtml)).toBe(false);
+    expect(introHtmlCs).toContain('MyiNatAnimated');
+    expect(introHtmlCs).toContain('Vytvořil SidloCZ');
+    expect(introHtmlCs).toContain('sidlocz.github.io/MyiNatAnimated');
+    expect(introHtmlCs).not.toContain('Pozorování bez fotografie');
+    expect(EMOJI_REGEX.test(introHtmlCs)).toBe(false);
   });
 
   it('renders requested photoQuality URL variants (small, medium, large, original)', () => {

@@ -79,6 +79,9 @@ describe('DateRangeCalendar', () => {
 
     // Reset button label rendered
     expect(html).toContain('Full range');
+    expect(html).toContain('bg-slate-900 border');
+    expect(html).not.toContain('bg-slate-900/98');
+    expect(html).not.toContain('backdrop-blur-xl');
     expect(EMOJI_REGEX.test(html)).toBe(false);
   });
 

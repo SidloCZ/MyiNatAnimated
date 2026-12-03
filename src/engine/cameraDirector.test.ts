@@ -202,28 +202,28 @@ describe('cameraDirector', () => {
     expect(calculateFlightDuration(6.5)).toBeGreaterThanOrEqual(2.1);
     expect(calculateProgressiveZoomDip(6.5, 14)).toBeGreaterThanOrEqual(0.4);
 
-    // 2. Regional transfer (6.5-40 km, e.g. 14.7 km Olomouc -> Hlubocky): calm flight (2.1 - 2.9s) & gentle dip (< 0.75)
+    // 2. Regional transfer (6.5-40 km, e.g. 14.7 km Olomouc -> Hlubocky): proportional overview dip (>= 1.8 && <= 2.6)
     const dur14 = calculateFlightDuration(14.7);
     const dip14 = calculateProgressiveZoomDip(14.7, 14);
     expect(dur14).toBeGreaterThanOrEqual(2.1);
     expect(dur14).toBeLessThanOrEqual(2.9);
-    expect(dip14).toBeGreaterThanOrEqual(0.4);
-    expect(dip14).toBeLessThan(0.75);
+    expect(dip14).toBeGreaterThanOrEqual(1.8);
+    expect(dip14).toBeLessThanOrEqual(2.6);
 
-    // 3. Medium-short flights (40-100 km): (2.9 - 4.4s) with moderate dip (1.1 - 2.4)
+    // 3. Medium-short flights (40-100 km): (2.9 - 4.4s) with proportional dip (3.4 - 5.0)
     const dur50 = calculateFlightDuration(50);
     const dip50 = calculateProgressiveZoomDip(50, 14);
     expect(dur50).toBeGreaterThanOrEqual(2.9);
     expect(dur50).toBeLessThanOrEqual(4.4);
-    expect(dip50).toBeGreaterThanOrEqual(1.1);
-    expect(dip50).toBeLessThanOrEqual(2.4);
+    expect(dip50).toBeGreaterThanOrEqual(3.4);
+    expect(dip50).toBeLessThanOrEqual(5.0);
 
     const dur80 = calculateFlightDuration(80);
     const dip80 = calculateProgressiveZoomDip(80, 14);
     expect(dur80).toBeGreaterThanOrEqual(2.9);
-    expect(dur80).toBeLessThanOrEqual(4.4);
-    expect(dip80).toBeGreaterThanOrEqual(1.1);
-    expect(dip80).toBeLessThanOrEqual(2.4);
+    expect(dur80).toBeLessThanOrEqual(5.5);
+    expect(dip80).toBeGreaterThanOrEqual(3.4);
+    expect(dip80).toBeLessThanOrEqual(5.0);
 
     // 4. Long / cross-country flights (> 200 km): grand overview with full dip
     const dur215 = calculateFlightDuration(215);
@@ -883,6 +883,80 @@ describe('cameraDirector', () => {
         (r) => r.dropScreen.status === 'OFF_SCREEN' || r.dropScreen.status === 'BEHIND_CAMERA'
       );
       expect(out).toHaveLength(0);
+    }
+  });
+
+  it('zooms out before fast lateral travel and scales dip proportionally on high-zoom sequences (Krok 12)', () => {
+    const baseMs = Date.parse('2026-07-10T09:00:00Z');
+    const observations: InatObservation[] = [];
+
+    // Sequence 1 at zoom 18.0 around [14.40, 50.08] with a 1.5 km intra-sequence hop
+    for (let i = 0; i < 4; i++) {
+      const obs = makeObs(600 + i, 14.40 + i * 0.00005, 50.08, 9);
+      obs.time_observed_at = new Date(baseMs + i * 60_000).toISOString();
+      obs.observed_on = '2026-07-10';
+      observations.push(obs);
+    }
+    for (let i = 0; i < 4; i++) {
+      const obs = makeObs(610 + i, 14.421 + i * 0.00005, 50.08, 9); // ~1.5 km east
+      obs.time_observed_at = new Date(baseMs + (10 + i) * 60_000).toISOString();
+      obs.observed_on = '2026-07-10';
+      observations.push(obs);
+    }
+
+    // Regional transfer (~25 km east) to Sequence 2
+    for (let i = 0; i < 4; i++) {
+      const obs = makeObs(620 + i, 14.77 + i * 0.00005, 50.08, 9);
+      obs.time_observed_at = new Date(baseMs + (120 + i) * 60_000).toISOString();
+      obs.observed_on = '2026-07-10';
+      observations.push(obs);
+    }
+
+    const tl = buildTimeline(observations, {
+      pointsPerSecond: 6,
+      flightSpeedMultiplier: 1.0,
+      sequenceBaseZoom: 18.0,
+      viewportWidth: 1102,
+      viewportHeight: 510,
+    });
+
+    const evSeq1PreHop = tl.events[3];
+    const evSeq1PostHop = tl.events[4];
+    const evSeq1End = tl.events[7];
+    const evSeq2Start = tl.events[8];
+
+    // 1. At u=0.25 of the 25 km flight, zoom has already dipped strongly (>= 60% of peak dip) while lateral progress < 15%
+    const flightKf = tl.cameraKeyframes.find(
+      (k) => k.flight && k.t >= evSeq1End.t && k.t < evSeq2Start.t
+    )!;
+    expect(flightKf).toBeDefined();
+    const camStart = interpolateCamera(tl.cameraKeyframes, flightKf.t);
+    const camQuarter = interpolateCamera(tl.cameraKeyframes, flightKf.t + flightKf.flight!.duration * 0.25);
+    const camMid = interpolateCamera(tl.cameraKeyframes, flightKf.t + flightKf.flight!.duration * 0.5);
+    const camEnd = interpolateCamera(tl.cameraKeyframes, evSeq2Start.t);
+
+    const totalDip = (camStart.zoom + camEnd.zoom) / 2 - camMid.zoom;
+    const quarterDip = camStart.zoom - camQuarter.zoom;
+    expect(totalDip).toBeGreaterThanOrEqual(4.5);
+    expect(quarterDip).toBeGreaterThanOrEqual(totalDip * 0.6);
+
+    const totalDistKm = calculateDistanceKm(camStart.center, camEnd.center);
+    const quarterDistKm = calculateDistanceKm(camStart.center, camQuarter.center);
+    expect(quarterDistKm / totalDistKm).toBeLessThan(0.15);
+
+    // 2. The 1.5 km hop at zoom 18.0 pulls out proportionally (>= 1.8 levels below start zoom)
+    const camHopStart = interpolateCamera(tl.cameraKeyframes, evSeq1PreHop.t);
+    const camHopMid = interpolateCamera(tl.cameraKeyframes, (evSeq1PreHop.t + evSeq1PostHop.t) / 2);
+    expect(camHopStart.zoom - camHopMid.zoom).toBeGreaterThanOrEqual(1.8);
+
+    // 3. Strictly smooth everywhere (< 0.20 per 50 ms)
+    let prevZoom: number | null = null;
+    for (let t = 0; t <= tl.duration; t += 0.05) {
+      const cam = interpolateCamera(tl.cameraKeyframes, t);
+      if (prevZoom !== null) {
+        expect(Math.abs(cam.zoom - prevZoom)).toBeLessThan(0.20);
+      }
+      prevZoom = cam.zoom;
     }
   });
 });

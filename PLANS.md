@@ -1,6 +1,6 @@
 # Plán dalšího vývoje – MyiNatAnimated
 
-Implementace probíhá postupně krok za krokem s průběžnou kontrolou a potvrzením po každém kroku. Níže jsou uvedeny dokončené kroky vývoje (kroky 1, 1.5, 2 a 2.5 byly dokončeny dříve, kroky 2.75–11 jsou nyní splněny).
+Implementace probíhá postupně krok za krokem s průběžnou kontrolou a potvrzením po každém kroku. Níže jsou uvedeny dokončené kroky vývoje (kroky 1, 1.5, 2 a 2.5 byly dokončeny dříve, kroky 2.75–12 jsou nyní splněny).
 
 ## Krok 2.75 – Doladění ovládání přehrávače, překryvu oken a kalibrace Auto presetu
 
@@ -58,3 +58,19 @@ Implementace probíhá postupně krok za krokem s průběžnou kontrolou a pot
 
 - [x] **Načítání filtrů z URL při startu:** Přes `URLSearchParams` načtení parametrů kompatibilních s iNaturalist API (`user_id`, `taxon_id`, `place_id`, `d1`, `d2`, `all_dates`) i nastavení přehrávače (`sequence`, `filter_obscured`, `filter_isolated`, `autoload`), předvyplnění formuláře a jednorázové automatické spuštění načtení (`src/utils/urlParams.ts`, `src/components/SearchForm.tsx`, `src/App.tsx`).
 - [x] **Průběžná synchronizace URL a tlačítko pro sdílení:** Průběžná aktualizace query parametrů přes `window.history.replaceState` se zachováním relativní cesty pro GitHub Pages a tlačítko pro zkopírování sdíleného odkazu do schránky.
+
+## Krok 12 opravy
+
+- [x] Při hover na časovou osu má mapa divný flicker a navíc se celá osa trošku zvětší, což posune věci nad ní. Zruš to zvětšení a oprav ten flicker. 
+- [x] tlačítka v horním řádku zavazí při split screen mode
+- [x] filtr kalendářový je nepoužitelný když je mapa světlá a ne tmavá. Navíc trim range není propojený s kalendářovým trimem (je to ta samá věc, akorát kalendář bere jen dny ne jednotlivá pozorování jako trim) nebo teda funguje to, ale neukáže se to na ose vždy. Musí být zaplý trim a potom vybrat v kalendáři rozsah, aby se to ukázalo na ose, což je špatně. Měl by se vždy trim range upravit když upravuju rozsah v kalendáři. A když kliknu na reset range, měl by se zrušit i trim range na ose.
+- [x] při exportu ve split screenu je tam pořád ten box s datumem a počtem pozorování, přesunout ho (jen text, ne celý box) doleva dolů do volného prostoru a zrušit ukazování datumu, pokud přepnu ve splitscreen mode na všechna pozorování. Když jen highlighty, tak se může ukazovat datum právě přidaného bodu. A velikost tohoto textu sjednotit 
+- [x] nahradit "čekání na první pozorování" na začátku při exportu. Místo toho tam ať je "MyInatAnimated" krátce o čem to je a nějaký pěkný souhrn o taxon, místa, které je vybraný, nebo prostě o tom datasetu. A něco o mně, kdo to udělal atd. (Po domluvě s uživatelem vždy aktivní bez vypínacího přepínače v Nastavení.)
+- [x] bruuuh, zase je tam to, co jsme už opravovali, při rychlém přeletu lokalitami tam je místo rychlejšího odzoomování, moc pomalý odzoom, ale rychlý let. což potom dělá to, že se musí načítat moc tiles, místo toho, aby se načetlo méně tyles při odzoomování. Proporcionálně se to má dít. Když je to let na velké vzdálenosti, ale i tak když je to let na malou vzdálenost, ale je to zrovna při sekvenci, takže ten pohyb je stejně dlouhý a rychlý, jako při tom přeletu na velkou vzdálenost. 
+- [ ] je potřeba znovu vytvořit hero fotku, místo generického tečkování byc reálně využil screenshot co ti dodám nebo spustil simulaci a vytvořil to staticky, bez použití genAI na fotku, ale jako statickou stránku nebo pdf, plus tam chybí logo aplikace (které je v svg), je tam jen nějaká sračka
+- [ ] musíme přidat možnost preloadingu fotek když si uživatel zapne split screen mód a zapne zobrazení všech fotek, ať se mu zobrazí otázka, jestli chce pre-load všechny fotky a v jaké kvalitě, nebo nějak ošetřit, aby se fotky stíhaly načítat. 
+- [ ] u přepínadla all observations/highlights only a u vybírání kvlaity fotek mi chybí svg ikonka
+- [ ] opravit tlačítka checkboxy co jsou v map display (nebo jinde) aby nebyly generické, ale aby měly custom styl ve stylu zbytku aplikace (možná je to jen problém meho opera prohlizece)
+- [ ] v settings v temp&camera podtrhnout tečkami jednotlivá nastavení a při hover zobrazit boxík ve kterém bude vysvětlení co to nastavení dělá. 
+- [ ] do settings přidat nastavení pro flight zoom, takže bude možné nastavit oddálení kamery při letu.
+- 

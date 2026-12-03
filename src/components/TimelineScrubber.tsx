@@ -137,13 +137,18 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   const [hoverRatio, setHoverRatio] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const progressPercent = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+  const progressRatio = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
   const { startRatio: safeStartRatio, endRatio: safeEndRatio } = clampTrimRatios(
     trimStartRatio,
     trimEndRatio
   );
+  const isTrimmedWindow = isTrimMode && (safeStartRatio > 0 || safeEndRatio < 1);
+  const trimSpan = isTrimmedWindow ? Math.max(MIN_TRIM_GAP, safeEndRatio - safeStartRatio) : 1;
   const trimStartPercent = safeStartRatio * 100;
   const trimEndPercent = safeEndRatio * 100;
+  const fillLeftPercent = isTrimmedWindow ? trimStartPercent : 0;
+  const fillWidthPercent = progressRatio * trimSpan * 100;
+  const thumbLeftPercent = (isTrimmedWindow ? safeStartRatio + progressRatio * trimSpan : progressRatio) * 100;
 
   const getRatioFromClientX = useCallback((clientX: number) => {
     if (!containerRef.current) return 0;
@@ -151,6 +156,14 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     if (rect.width <= 0) return 0;
     return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
   }, []);
+
+  const mapRawRatioToClipRatio = useCallback(
+    (rawRatio: number) => {
+      if (!isTrimmedWindow) return rawRatio;
+      return Math.max(0, Math.min(1, (rawRatio - safeStartRatio) / trimSpan));
+    },
+    [isTrimmedWindow, safeStartRatio, trimSpan]
+  );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (disabled || duration <= 0) return;
@@ -165,14 +178,15 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     isDraggingRef.current = true;
     setIsDragging(true);
 
-    const ratio = getRatioFromClientX(e.clientX);
-    setHoverRatio(e.pointerType === 'mouse' ? ratio : null);
+    const rawRatio = getRatioFromClientX(e.clientX);
+    const clipRatio = mapRawRatioToClipRatio(rawRatio);
+    setHoverRatio(e.pointerType === 'mouse' ? rawRatio : null);
 
     if (onScrubStateChange) {
       onScrubStateChange(true);
     }
 
-    onSeek(ratio * duration);
+    onSeek(clipRatio * duration);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -181,7 +195,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     }
 
     if (!isDraggingRef.current || disabled || duration <= 0) return;
-    onSeek(getRatioFromClientX(e.clientX) * duration);
+    onSeek(mapRawRatioToClipRatio(getRatioFromClientX(e.clientX)) * duration);
   };
 
   const finishDrag = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -315,7 +329,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   };
 
   const tooltipPercent = hoverRatio !== null ? Math.max(4, Math.min(96, hoverRatio * 100)) : null;
-  const tooltipTime = hoverRatio !== null ? hoverRatio * duration : null;
+  const tooltipTime = hoverRatio !== null ? mapRawRatioToClipRatio(hoverRatio) * duration : null;
 
   return (
     <div
@@ -336,26 +350,26 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
         if (!isDraggingRef.current) setHoverRatio(null);
       }}
       onKeyDown={handleKeyDown}
-      className={`relative w-full py-2 flex items-center cursor-pointer select-none group touch-none outline-none focus-visible:ring-1 focus-visible:ring-emerald-400/50 rounded-lg ${
+      className={`relative w-full h-6 flex items-center cursor-pointer select-none group touch-none outline-none focus-visible:ring-1 focus-visible:ring-emerald-400/50 rounded-lg ${
         disabled ? 'opacity-50 pointer-events-none' : ''
       }`}
     >
-      {/* Floating hover tooltip */}
+      {/* Floating hover tooltip (opaque without backdrop-blur to prevent WebGL compositor flicker) */}
       {tooltipPercent !== null && tooltipTime !== null && !activeTrimHandle && (
         <div
-          className="absolute -top-7 -translate-x-1/2 px-2 py-0.5 rounded-md bg-slate-900/95 border border-slate-700/80 text-xs text-emerald-400 font-medium tabular-nums shadow-xl pointer-events-none backdrop-blur-sm z-30 transition-opacity"
+          className="absolute -top-7 -translate-x-1/2 px-2 py-0.5 rounded-md bg-slate-900 border border-slate-700 text-xs text-emerald-400 font-medium tabular-nums shadow-xl pointer-events-none z-30"
           style={{ left: `${tooltipPercent}%` }}
         >
           {tooltipTime.toFixed(1)}s
         </div>
       )}
 
-      {/* Track Background */}
-      <div className="w-full h-1.5 group-hover:h-2 transition-[height] duration-150 bg-slate-800/90 rounded-full relative overflow-hidden">
+      {/* Track Background (constant height avoids layout shift on hover) */}
+      <div className="w-full h-1.5 bg-slate-800/90 group-hover:bg-slate-700/90 transition-colors duration-150 rounded-full relative overflow-hidden">
         {/* Progress Fill */}
         <div
-          className="h-full bg-emerald-500 rounded-full"
-          style={{ width: `${progressPercent}%` }}
+          className="absolute inset-y-0 bg-emerald-500 rounded-full"
+          style={{ left: `${fillLeftPercent}%`, width: `${fillWidthPercent}%` }}
         />
 
         {/* Excluded Trim Regions */}
@@ -386,7 +400,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       {/* Scrubber Thumb */}
       <div
         className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 pointer-events-none z-20 flex items-center justify-center"
-        style={{ left: `${progressPercent}%` }}
+        style={{ left: `${thumbLeftPercent}%` }}
       >
         <div
           className={`w-3.5 h-3.5 rounded-full border-2 border-slate-950 shadow-sm transition-transform duration-100 ${
