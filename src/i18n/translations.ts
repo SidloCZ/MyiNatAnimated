@@ -256,6 +256,14 @@ export const translations = {
       `Načteno ${loaded}\u00A0z\u00A0${total}\u00A0fotografií`,
     splitPreloadCancelBtn: 'Zrušit',
     splitPreloadTriggerTitle: 'Přednačíst všechny fotografie',
+    splitPreloadCapNote: (cap: number, total: number) =>
+      `Pro tuto kvalitu se přednačte prvních ${cap}\u00A0z\u00A0${total}\u00A0fotografií (ochrana paměti prohlížeče), zbývající se plynule dočtou během přehrávání.`,
+    splitPreloadAlreadyCached: (cached: number, total: number) =>
+      `Všech ${cached}\u00A0z\u00A0${total}\u00A0fotografií v\u00A0této kvalitě je již připraveno v\u00A0paměti.`,
+    splitPreloadFailedWarning: (failed: number, total: number) =>
+      `Nepodařilo se načíst ${failed}\u00A0z\u00A0${total}\u00A0fotografií. Zkontrolujte připojení nebo zkuste nižší kvalitu.`,
+    splitPreloadTriggerTooltip: (cached: number, total: number) =>
+      `Přednačíst fotografie (${cached}\u00A0/\u00A0${total}\u00A0v\u00A0paměti)`,
     openOnInat: 'Otevřít na iNaturalistu',
     closeDetailCardTitle: 'Zavřít detail pozorování',
     detailNoPhoto: 'Bez fotografie',
@@ -584,6 +592,14 @@ export const translations = {
       `Loaded ${loaded} of ${total} photos`,
     splitPreloadCancelBtn: 'Cancel',
     splitPreloadTriggerTitle: 'Preload all photos',
+    splitPreloadCapNote: (cap: number, total: number) =>
+      `For this quality, the first ${cap} of ${total} photos will be preloaded (browser memory safeguard); the rest stream smoothly during playback.`,
+    splitPreloadAlreadyCached: (cached: number, total: number) =>
+      `All ${cached} of ${total} photos at this quality are already preloaded in memory.`,
+    splitPreloadFailedWarning: (failed: number, total: number) =>
+      `Failed to load ${failed} of ${total} photos. Check your connection or try a lower quality.`,
+    splitPreloadTriggerTooltip: (cached: number, total: number) =>
+      `Preload photos (${cached} / ${total} cached)`,
     openOnInat: 'Open on iNaturalist',
     closeDetailCardTitle: 'Close observation detail',
     detailNoPhoto: 'No photo',

@@ -89,5 +89,81 @@ describe('spriteAtlas photo loading', () => {
       globalThis.Image = originalImage;
     }
   });
+
+  it('skips proxy fallback when useProxyFallback is false', async () => {
+    const originalImage = globalThis.Image;
+    const attempts: { src: string; crossOrigin: string }[] = [];
+
+    try {
+      // @ts-expect-error Mocking Image constructor for proxy bypass check
+      globalThis.Image = class {
+        crossOrigin = '';
+        private _src = '';
+        naturalWidth = 200;
+        naturalHeight = 200;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+
+        set src(val: string) {
+          this._src = val;
+          attempts.push({ src: val, crossOrigin: this.crossOrigin });
+          setTimeout(() => {
+            if (this.crossOrigin === 'anonymous') {
+              if (this.onerror) this.onerror();
+            } else if (this.onload) {
+              this.onload();
+            }
+          }, 5);
+        }
+        get src() {
+          return this._src;
+        }
+      };
+
+      const url = 'https://static.inaturalist.org/photos/555/medium.jpg';
+      const img = await loadPhotoWithFallback(url, { useProxyFallback: false });
+      expect(img).toBeDefined();
+      expect(attempts.some((a) => a.src.includes('images.weserv.nl'))).toBe(false);
+      expect(attempts.length).toBe(2);
+    } finally {
+      globalThis.Image = originalImage;
+    }
+  });
+
+  it('rejects hanging images on timeoutMs and aborts via AbortSignal', async () => {
+    const originalImage = globalThis.Image;
+    try {
+      // @ts-expect-error Mocking stalled Image constructor
+      globalThis.Image = class {
+        crossOrigin = '';
+        src = '';
+        naturalWidth = 200;
+        naturalHeight = 200;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+      };
+
+      await expect(
+        loadPhotoWithFallback('https://static.inaturalist.org/photos/777/medium.jpg', {
+          useProxyFallback: false,
+          timeoutMs: 25,
+        })
+      ).rejects.toThrow(/timed out/i);
+
+      const controller = new AbortController();
+      const abortPromise = loadPhotoWithFallback(
+        'https://static.inaturalist.org/photos/778/medium.jpg',
+        {
+          useProxyFallback: false,
+          timeoutMs: 5000,
+          signal: controller.signal,
+        }
+      );
+      controller.abort();
+      await expect(abortPromise).rejects.toThrow(/aborted/i);
+    } finally {
+      globalThis.Image = originalImage;
+    }
+  });
 });
 

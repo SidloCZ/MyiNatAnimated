@@ -45,37 +45,145 @@ export function renderSvgToCanvasAsync(svgInner: string, fillColor: string, size
   return renderRawSvgToCanvasAsync(fullSvg, size, size);
 }
 
-/**
- * Loads a photo with a multi-tier fallback:
- * 1. Direct load with crossOrigin = 'anonymous' (works for AWS S3 Open Data, Unsplash, Flickr, etc.)
- * 2. CORS-enabled proxy via images.weserv.nl with crossOrigin = 'anonymous' (provides CORS headers
- *    for static.inaturalist.org so canvas is not tainted for MP4/GIF export)
- * 3. Direct load without crossOrigin attribute (guarantees image display in player canvas even if offline/proxy unreachable)
- */
-export function loadPhotoWithFallback(url: string): Promise<HTMLImageElement> {
+export interface LoadPhotoOptions {
+  useProxyFallback?: boolean;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  proxyMaxWidth?: number;
+}
+
+function createAbortError(): Error {
+  const err = new Error('Photo load aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+function loadSingleImage(
+  src: string,
+  crossOrigin: 'anonymous' | null,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<HTMLImageElement> {
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError());
+  }
+
   return new Promise((resolve, reject) => {
-    // 1. Try direct with crossOrigin
-    const directCors = new Image();
-    directCors.crossOrigin = 'anonymous';
-    directCors.onload = () => resolve(directCors);
-    directCors.onerror = () => {
-      // 2. Try proxy with crossOrigin for clean canvas export
-      const cleanUrl = url.replace(/^https?:\/\//, '');
-      const proxyUrl = `https://images.weserv.nl/?url=${encodeURIComponent(cleanUrl)}&w=800`;
-      const proxyImg = new Image();
-      proxyImg.crossOrigin = 'anonymous';
-      proxyImg.onload = () => resolve(proxyImg);
-      proxyImg.onerror = () => {
-        // 3. Fallback to direct without crossOrigin attribute (always renders in player)
-        const directImg = new Image();
-        directImg.onload = () => resolve(directImg);
-        directImg.onerror = (e) => reject(e);
-        directImg.src = url;
-      };
-      proxyImg.src = proxyUrl;
+    const img = new Image();
+    let settled = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+      img.onload = null;
+      img.onerror = null;
     };
-    directCors.src = url;
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        img.src = '';
+      } catch {
+        // Ignore mock Image setter errors
+      }
+      reject(createAbortError());
+    };
+
+    if (crossOrigin) {
+      img.crossOrigin = crossOrigin;
+    }
+
+    img.onload = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (img.naturalWidth === 0) {
+        reject(new Error('Image loaded with zero width'));
+        return;
+      }
+      resolve(img);
+    };
+
+    img.onerror = (e) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(e instanceof Error ? e : new Error('Failed to load image'));
+    };
+
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    if (timeoutMs > 0) {
+      timerId = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        try {
+          img.src = '';
+        } catch {
+          // Ignore mock Image setter errors
+        }
+        reject(new Error(`Image load timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+    }
+
+    img.src = src;
   });
+}
+
+/**
+ * Loads a photo with a multi-tier fallback, timeout protection, and AbortSignal cancellation:
+ * 1. Direct load with crossOrigin = 'anonymous' (works for AWS S3 Open Data, Unsplash, Flickr, etc.)
+ * 2. Optional CORS-enabled proxy via images.weserv.nl (when `useProxyFallback !== false`, needed for canvas export)
+ * 3. Direct load without crossOrigin attribute (fast CDN load for live DOM/canvas display without proxy stalls)
+ */
+export async function loadPhotoWithFallback(
+  url: string,
+  options: LoadPhotoOptions = {}
+): Promise<HTMLImageElement> {
+  const timeoutMs = options.timeoutMs ?? 8000;
+  const useProxyFallback = options.useProxyFallback ?? true;
+  const proxyMaxWidth = options.proxyMaxWidth ?? 800;
+  const { signal } = options;
+
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
+
+  // 1. Try direct with crossOrigin
+  try {
+    return await loadSingleImage(url, 'anonymous', timeoutMs, signal);
+  } catch (err) {
+    if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      throw err;
+    }
+  }
+
+  // 2. Try proxy with crossOrigin when needed for clean canvas export
+  if (useProxyFallback) {
+    const cleanUrl = url.replace(/^https?:\/\//, '');
+    const proxyUrl = `https://images.weserv.nl/?url=${encodeURIComponent(cleanUrl)}&w=${proxyMaxWidth}`;
+    try {
+      return await loadSingleImage(proxyUrl, 'anonymous', timeoutMs, signal);
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        throw err;
+      }
+    }
+  }
+
+  // 3. Fallback to direct without crossOrigin attribute
+  return loadSingleImage(url, null, timeoutMs, signal);
 }
 
 export async function preloadSprites(

@@ -182,7 +182,14 @@ describe('photoCache', () => {
         onProgress: (loaded, total) => progressCalls.push([loaded, total]),
       });
 
-      expect(res).toEqual({ loaded: 3, total: 3, cancelled: false });
+      expect(res).toEqual({
+        loaded: 3,
+        failed: 0,
+        total: 3,
+        totalDatasetPhotos: 3,
+        capped: false,
+        cancelled: false,
+      });
       expect(progressCalls[0]).toEqual([0, 3]);
       expect(progressCalls[progressCalls.length - 1]).toEqual([3, 3]);
       expect(cache.countPhotoEvents(events, 'medium')).toEqual({ total: 3, uncached: 0 });
@@ -202,6 +209,159 @@ describe('photoCache', () => {
       expect(getSafeMaxEntriesForQuality('original')).toBeLessThan(getSafeMaxEntriesForQuality('large'));
       expect(getSafeMaxEntriesForQuality('large')).toBeLessThan(getSafeMaxEntriesForQuality('medium'));
       expect(getSafeMaxEntriesForQuality('medium')).toBeLessThan(getSafeMaxEntriesForQuality('small'));
+    } finally {
+      globalThis.Image = originalImage;
+    }
+  });
+
+  it('caps preloadAll at getSafeMaxEntriesForQuality without evicting early timeline photos', async () => {
+    const originalImage = globalThis.Image;
+    try {
+      // @ts-expect-error Mocking Image for Node test environment
+      globalThis.Image = class {
+        crossOrigin = '';
+        src = '';
+        naturalWidth = 400;
+        naturalHeight = 300;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+
+        constructor() {
+          setTimeout(() => {
+            if (this.onload) this.onload();
+          }, 1);
+        }
+      };
+
+      const cap = getSafeMaxEntriesForQuality('original');
+      const events = Array.from({ length: cap + 15 }, (_, i) =>
+        makeEvent(i + 1, i + 1, false, `https://static.inaturalist.org/photos/${i + 1}/square.jpg`)
+      );
+
+      const cache = new PhotoCacheManager({ maxEntries: 10 });
+      const res = await cache.preloadAll(events, 'original', {
+        concurrency: 6,
+        startIndex: 0,
+        requireCors: false,
+      });
+
+      expect(res).toEqual({
+        loaded: cap,
+        failed: 0,
+        total: cap,
+        totalDatasetPhotos: cap + 15,
+        capped: true,
+        cancelled: false,
+      });
+      expect(cache.has(events[0].id, 'original')).toBe(true);
+      expect(cache.has(events[cap - 1].id, 'original')).toBe(true);
+      expect(cache.has(events[cap].id, 'original')).toBe(false);
+    } finally {
+      globalThis.Image = originalImage;
+    }
+  });
+
+  it('tracks loaded vs failed counts accurately in preloadAll', async () => {
+    const originalImage = globalThis.Image;
+    try {
+      // @ts-expect-error Mocking Image for Node test environment
+      globalThis.Image = class {
+        crossOrigin = '';
+        private _src = '';
+        naturalWidth = 400;
+        naturalHeight = 300;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+
+        set src(val: string) {
+          this._src = val;
+          setTimeout(() => {
+            if (this._src.includes('/202/')) {
+              if (this.onerror) this.onerror();
+            } else if (this.onload) {
+              this.onload();
+            }
+          }, 2);
+        }
+        get src() {
+          return this._src;
+        }
+      };
+
+      const cache = new PhotoCacheManager();
+      const events = [
+        makeEvent(201, 1, false, 'https://static.inaturalist.org/photos/201/square.jpg'),
+        makeEvent(202, 2, false, 'https://static.inaturalist.org/photos/202/square.jpg'),
+        makeEvent(203, 3, false, 'https://static.inaturalist.org/photos/203/square.jpg'),
+      ];
+
+      const res = await cache.preloadAll(events, 'medium', { concurrency: 2, requireCors: false });
+      expect(res.loaded).toBe(2);
+      expect(res.failed).toBe(1);
+      expect(res.total).toBe(3);
+      expect(cache.has(201, 'medium')).toBe(true);
+      expect(cache.has(202, 'medium')).toBe(false);
+      expect(cache.has(203, 'medium')).toBe(true);
+    } finally {
+      globalThis.Image = originalImage;
+    }
+  });
+
+  it('upgrades non-CORS cached images when requireCors is true and respects prefetch maxConcurrent', async () => {
+    const originalImage = globalThis.Image;
+    const requestedUrls: { url: string; crossOrigin: string }[] = [];
+
+    try {
+      // @ts-expect-error Mocking Image for Node test environment
+      globalThis.Image = class {
+        crossOrigin = '';
+        private _src = '';
+        naturalWidth = 400;
+        naturalHeight = 300;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+
+        set src(val: string) {
+          this._src = val;
+          requestedUrls.push({ url: val, crossOrigin: this.crossOrigin });
+          setTimeout(() => {
+            // Simulate direct CORS failure on static.inaturalist.org, proxy & non-CORS succeed
+            if (this.crossOrigin === 'anonymous' && !val.includes('images.weserv.nl')) {
+              if (this.onerror) this.onerror();
+            } else if (this.onload) {
+              this.onload();
+            }
+          }, 10);
+        }
+        get src() {
+          return this._src;
+        }
+      };
+
+      const cache = new PhotoCacheManager();
+      const imgUrl = 'https://static.inaturalist.org/photos/301/square.jpg';
+
+      // Live preload (requireCors: false) should skip weserv proxy and cache direct image
+      const liveImg = await cache.ensurePhotoLoaded(301, imgUrl, 'medium', { requireCors: false });
+      expect(liveImg).toBeTruthy();
+      expect(liveImg?.crossOrigin).toBe('');
+      expect(requestedUrls.some((r) => r.url.includes('images.weserv.nl'))).toBe(false);
+
+      // Export load (requireCors: true) should upgrade via proxy
+      const corsImg = await cache.ensurePhotoLoaded(301, imgUrl, 'medium', { requireCors: true });
+      expect(corsImg).toBeTruthy();
+      expect(corsImg?.crossOrigin).toBe('anonymous');
+      expect(requestedUrls.some((r) => r.url.includes('images.weserv.nl'))).toBe(true);
+
+      // prefetchWindow respects maxConcurrent
+      requestedUrls.length = 0;
+      const events = Array.from({ length: 6 }, (_, i) =>
+        makeEvent(400 + i, i + 1, false, `https://static.inaturalist.org/photos/${400 + i}/square.jpg`)
+      );
+      cache.prefetchWindow(events, 0, 5, 'medium', 2);
+      // Only 2 events should be scheduled concurrently
+      expect(requestedUrls.length).toBe(2);
+      await new Promise((r) => setTimeout(r, 35));
     } finally {
       globalThis.Image = originalImage;
     }

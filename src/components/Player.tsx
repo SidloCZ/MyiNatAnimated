@@ -46,7 +46,11 @@ import {
   getPlaybackStatsAtTime,
 } from '../engine/timelineBuilder';
 import { globalSoundEngine } from '../engine/soundEngine';
-import { PhotoCacheManager, getActiveSplitPhotoEvent } from '../engine/photoCache';
+import {
+  PhotoCacheManager,
+  getActiveSplitPhotoEvent,
+  getSafeMaxEntriesForQuality,
+} from '../engine/photoCache';
 import { findObservationAtPoint } from '../engine/hitTest';
 import {
   applyMapDisplaySettings,
@@ -346,6 +350,7 @@ export const Player: React.FC<PlayerProps> = ({
 
   useEffect(() => {
     return () => {
+      splitPreloadAbortRef.current?.abort();
       photoCache.clear();
     };
   }, [photoCache]);
@@ -591,16 +596,6 @@ export const Player: React.FC<PlayerProps> = ({
     return findPivotEventIndex(timeline.events, currentTime);
   }, [layoutMode, timeline.events, currentTime]);
 
-  useEffect(() => {
-    if (layoutMode !== 'split' || timeline.events.length === 0) return;
-    photoCache.prefetchWindow(
-      timeline.events,
-      currentPivotIndex,
-      splitPhotoScope === 'all' ? 30 : 10,
-      splitPhotoQuality
-    );
-  }, [layoutMode, splitPhotoScope, timeline.events, currentPivotIndex, splitPhotoQuality, photoCache]);
-
   // Clear inspected observation detail card automatically when playback starts
   useEffect(() => {
     if (isPlaying) {
@@ -625,16 +620,99 @@ export const Player: React.FC<PlayerProps> = ({
     }
   }, [mapDisplaySettings]);
 
-  // Split-screen photo preloading modal state (Krok 13)
+  // Split-screen photo preloading modal & reactive cache state (Krok 13, Photo Preload Fix)
   const [isSplitPreloadOpen, setIsSplitPreloadOpen] = useState(false);
   const [isPreloadingSplitPhotos, setIsPreloadingSplitPhotos] = useState(false);
   const [splitPreloadProgress, setSplitPreloadProgress] = useState<{
     loaded: number;
     total: number;
   } | null>(null);
+  const [splitPreloadResult, setSplitPreloadResult] = useState<{
+    loaded: number;
+    failed: number;
+    total: number;
+  } | null>(null);
+  const [photoCacheVersion, setPhotoCacheVersion] = useState(0);
+  const [loadingPhotoKey, setLoadingPhotoKey] = useState<string | null>(null);
   const cancelSplitPreloadRef = useRef(false);
+  const splitPreloadAbortRef = useRef<AbortController | null>(null);
   const dismissedPreloadKeysRef = useRef<Set<string>>(new Set());
   const isExportingRef = useRef(false);
+
+  const activeSplitPhotoKey = activeSplitEvent
+    ? `${activeSplitEvent.id}:${splitPhotoQuality}`
+    : null;
+
+  const activeSplitCachedImage = useMemo(() => {
+    if (layoutMode !== 'split' || !activeSplitEvent) return null;
+    void photoCacheVersion;
+    return photoCache.getCached(activeSplitEvent.id, splitPhotoQuality) ?? null;
+  }, [layoutMode, activeSplitEvent, splitPhotoQuality, photoCache, photoCacheVersion]);
+
+  const isActiveSplitPhotoLoading = Boolean(
+    layoutMode === 'split' &&
+      activeSplitEvent &&
+      !activeSplitCachedImage &&
+      activeSplitPhotoKey &&
+      loadingPhotoKey === activeSplitPhotoKey
+  );
+
+  // Ensure the active split-panel photo is loaded into PhotoCacheManager for zero-latency canvas display
+  useEffect(() => {
+    if (layoutMode !== 'split' || !activeSplitEvent) return;
+    if (photoCache.has(activeSplitEvent.id, splitPhotoQuality)) return;
+
+    const photoUrl = getObservationPhotoUrl(activeSplitEvent.observation, splitPhotoQuality);
+    if (!photoUrl) return;
+
+    const key = `${activeSplitEvent.id}:${splitPhotoQuality}`;
+    let cancelled = false;
+    setLoadingPhotoKey(key);
+
+    void photoCache
+      .ensurePhotoLoaded(activeSplitEvent.id, photoUrl, splitPhotoQuality, {
+        requireCors: false,
+      })
+      .then(() => {
+        if (!cancelled) {
+          setPhotoCacheVersion((v) => v + 1);
+          setLoadingPhotoKey((prev) => (prev === key ? null : prev));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [layoutMode, activeSplitEvent, splitPhotoQuality, photoCache]);
+
+  // Sliding-window lookahead prefetch (paused while bulk preload dialog is active)
+  useEffect(() => {
+    if (
+      layoutMode !== 'split' ||
+      timeline.events.length === 0 ||
+      isSplitPreloadOpen ||
+      isPreloadingSplitPhotos ||
+      isExportingRef.current
+    ) {
+      return;
+    }
+    photoCache.prefetchWindow(
+      timeline.events,
+      currentPivotIndex,
+      splitPhotoScope === 'all' ? 40 : 12,
+      splitPhotoQuality,
+      8
+    );
+  }, [
+    layoutMode,
+    splitPhotoScope,
+    timeline.events,
+    currentPivotIndex,
+    splitPhotoQuality,
+    photoCache,
+    isSplitPreloadOpen,
+    isPreloadingSplitPhotos,
+  ]);
 
   // Export modal state
   const [isExportOpen, setIsExportOpen] = useState(false);
@@ -1393,7 +1471,8 @@ export const Player: React.FC<PlayerProps> = ({
         ? await photoCacheRef.current.ensurePhotoLoaded(
             activeSplitEv.id,
             splitPhotoUrl,
-            exportQuality
+            exportQuality,
+            { requireCors: true }
           )
         : null;
 
@@ -2095,10 +2174,17 @@ export const Player: React.FC<PlayerProps> = ({
     </span>
   );
 
-  const splitPhotoCounts = useMemo(
-    () => photoCache.countPhotoEvents(timeline.events, splitPhotoQuality),
-    [photoCache, timeline.events, splitPhotoQuality]
-  );
+  const splitPhotoCounts = useMemo(() => {
+    void photoCacheVersion;
+    return photoCache.countPhotoEvents(timeline.events, splitPhotoQuality);
+  }, [photoCache, timeline.events, splitPhotoQuality, photoCacheVersion]);
+
+  const cachedSplitPhotoCount = Math.max(0, splitPhotoCounts.total - splitPhotoCounts.uncached);
+
+  const handleSplitPhotoQualityChange = (nextQuality: SplitPhotoQuality) => {
+    setSplitPhotoQuality(nextQuality);
+    setSplitPreloadResult(null);
+  };
 
   const maybePromptSplitPreload = useCallback(
     (nextLayout: PlayerLayoutMode, nextScope: SplitPhotoScope, nextQuality: SplitPhotoQuality) => {
@@ -2109,6 +2195,7 @@ export const Player: React.FC<PlayerProps> = ({
       if (counts.uncached > 0) {
         setIsPlaying(false);
         setSplitPreloadProgress(null);
+        setSplitPreloadResult(null);
         setIsSplitPreloadOpen(true);
       }
     },
@@ -2128,33 +2215,63 @@ export const Player: React.FC<PlayerProps> = ({
 
   const handleStartSplitPreload = async () => {
     if (isPreloadingSplitPhotos) return;
+    splitPreloadAbortRef.current?.abort();
+    const controller = new AbortController();
+    splitPreloadAbortRef.current = controller;
+
     cancelSplitPreloadRef.current = false;
     setIsPreloadingSplitPhotos(true);
-    setSplitPreloadProgress({ loaded: 0, total: splitPhotoCounts.total });
+    setSplitPreloadResult(null);
+    const initialTarget = Math.min(
+      splitPhotoCounts.total,
+      getSafeMaxEntriesForQuality(splitPhotoQuality)
+    );
+    setSplitPreloadProgress({ loaded: 0, total: initialTarget });
 
     const result = await photoCache.preloadAll(timeline.events, splitPhotoQuality, {
-      concurrency: 6,
-      onProgress: (loaded, total) => {
-        setSplitPreloadProgress({ loaded, total });
+      concurrency: 10,
+      startIndex: Math.max(0, currentPivotIndex),
+      requireCors: false,
+      signal: controller.signal,
+      onProgress: (completed, total) => {
+        setSplitPreloadProgress({ loaded: completed, total });
       },
       shouldCancel: () => cancelSplitPreloadRef.current,
     });
 
+    if (splitPreloadAbortRef.current === controller) {
+      splitPreloadAbortRef.current = null;
+    }
     setIsPreloadingSplitPhotos(false);
+    setPhotoCacheVersion((v) => v + 1);
+
     if (!result.cancelled) {
-      dismissedPreloadKeysRef.current.add(`${timeline.events.length}:${splitPhotoQuality}`);
-      setIsSplitPreloadOpen(false);
+      if (result.failed > 0) {
+        setSplitPreloadResult({
+          loaded: result.loaded,
+          failed: result.failed,
+          total: result.total,
+        });
+      } else {
+        dismissedPreloadKeysRef.current.add(`${timeline.events.length}:${splitPhotoQuality}`);
+        setIsSplitPreloadOpen(false);
+      }
     }
   };
 
   const handleCancelSplitPreload = () => {
     cancelSplitPreloadRef.current = true;
+    splitPreloadAbortRef.current?.abort();
+    splitPreloadAbortRef.current = null;
     setIsPreloadingSplitPhotos(false);
+    setSplitPreloadResult(null);
+    setPhotoCacheVersion((v) => v + 1);
     dismissedPreloadKeysRef.current.add(`${timeline.events.length}:${splitPhotoQuality}`);
     setIsSplitPreloadOpen(false);
   };
 
   const handleDismissSplitPreload = () => {
+    setSplitPreloadResult(null);
     dismissedPreloadKeysRef.current.add(`${timeline.events.length}:${splitPhotoQuality}`);
     setIsSplitPreloadOpen(false);
   };
@@ -2358,6 +2475,8 @@ export const Player: React.FC<PlayerProps> = ({
             locale={locale}
             isPortraitStack={isPortraitStack}
             introInfo={splitIntroInfo}
+            cachedImage={activeSplitCachedImage}
+            isLoadingPhoto={isActiveSplitPhotoLoading}
             className={
               isPortraitStack
                 ? 'w-full h-[42%] shrink-0 z-10'
@@ -2825,7 +2944,7 @@ export const Player: React.FC<PlayerProps> = ({
                   <select
                     value={splitPhotoQuality}
                     onChange={(e) =>
-                      setSplitPhotoQuality(e.target.value as SplitPhotoQuality)
+                      handleSplitPhotoQualityChange(e.target.value as SplitPhotoQuality)
                     }
                     aria-label={t.splitPhotoQualityLabel}
                     className="appearance-none bg-transparent pl-1.5 pr-7 h-full text-xs font-medium text-slate-200 focus:outline-none cursor-pointer"
@@ -2844,10 +2963,17 @@ export const Player: React.FC<PlayerProps> = ({
                     onClick={() => {
                       setIsPlaying(false);
                       setSplitPreloadProgress(null);
+                      setSplitPreloadResult(null);
                       setIsSplitPreloadOpen(true);
                     }}
-                    title={t.splitPreloadTriggerTitle}
-                    aria-label={t.splitPreloadTriggerTitle}
+                    title={t.splitPreloadTriggerTooltip(
+                      cachedSplitPhotoCount,
+                      splitPhotoCounts.total
+                    )}
+                    aria-label={t.splitPreloadTriggerTooltip(
+                      cachedSplitPhotoCount,
+                      splitPhotoCounts.total
+                    )}
                     className="w-9 h-9 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-emerald-400 hover:text-emerald-300 flex items-center justify-center transition cursor-pointer shrink-0"
                   >
                     <ImageDown className="w-3.5 h-3.5" />
@@ -2886,8 +3012,11 @@ export const Player: React.FC<PlayerProps> = ({
         isOpen={isSplitPreloadOpen}
         photoCount={splitPhotoCounts.total}
         uncachedCount={splitPhotoCounts.uncached}
+        maxPreloadCap={getSafeMaxEntriesForQuality(splitPhotoQuality)}
+        cachedCount={cachedSplitPhotoCount}
+        lastResult={splitPreloadResult}
         selectedQuality={splitPhotoQuality}
-        onSelectQuality={setSplitPhotoQuality}
+        onSelectQuality={handleSplitPhotoQualityChange}
         isPreloading={isPreloadingSplitPhotos}
         progress={splitPreloadProgress}
         onPreloadAll={handleStartSplitPreload}

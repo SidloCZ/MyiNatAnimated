@@ -1,5 +1,5 @@
 import React from 'react';
-import { ImageDown, Images, Loader2, Play, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ImageDown, Images, Info, Loader2, Play, X } from 'lucide-react';
 import { SplitPhotoQuality } from '../types/export';
 import { Language, translations } from '../i18n/translations';
 
@@ -7,6 +7,9 @@ export interface SplitPreloadDialogProps {
   isOpen: boolean;
   photoCount: number;
   uncachedCount: number;
+  maxPreloadCap?: number;
+  cachedCount?: number;
+  lastResult?: { loaded: number; failed: number; total: number } | null;
   selectedQuality: SplitPhotoQuality;
   onSelectQuality: (quality: SplitPhotoQuality) => void;
   isPreloading: boolean;
@@ -21,7 +24,10 @@ export interface SplitPreloadDialogProps {
 export const SplitPreloadDialog: React.FC<SplitPreloadDialogProps> = ({
   isOpen,
   photoCount,
-  uncachedCount,
+  uncachedCount: _uncachedCount,
+  maxPreloadCap,
+  cachedCount = 0,
+  lastResult = null,
   selectedQuality,
   onSelectQuality,
   isPreloading,
@@ -42,12 +48,15 @@ export const SplitPreloadDialog: React.FC<SplitPreloadDialogProps> = ({
     { key: 'original', label: t.splitQualityOriginal },
   ];
 
-  const totalForProgress = progress?.total || uncachedCount || photoCount;
+  const effectiveTarget = maxPreloadCap ? Math.min(photoCount, maxPreloadCap) : photoCount;
+  const totalForProgress = progress?.total ?? effectiveTarget;
   const loadedForProgress = progress?.loaded ?? 0;
   const pct =
     totalForProgress > 0
       ? Math.min(100, Math.round((loadedForProgress / totalForProgress) * 100))
       : 0;
+  const isCapped = Boolean(maxPreloadCap && photoCount > maxPreloadCap);
+  const isAlreadyCached = !isPreloading && photoCount > 0 && cachedCount >= effectiveTarget;
 
   return (
     <div
@@ -113,6 +122,28 @@ export const SplitPreloadDialog: React.FC<SplitPreloadDialogProps> = ({
             })}
           </div>
         </div>
+
+        {/* Memory safeguard cap, already-cached, and failure status notices */}
+        {isCapped && (
+          <div className="flex items-start gap-2 rounded-xl bg-amber-500/10 border border-amber-500/25 px-3 py-2 text-xs text-amber-200 leading-relaxed">
+            <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <span>{t.splitPreloadCapNote(maxPreloadCap as number, photoCount)}</span>
+          </div>
+        )}
+
+        {isAlreadyCached && (
+          <div className="flex items-start gap-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 text-xs text-emerald-200 leading-relaxed">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            <span>{t.splitPreloadAlreadyCached(cachedCount, effectiveTarget)}</span>
+          </div>
+        )}
+
+        {!isPreloading && lastResult && lastResult.failed > 0 && (
+          <div className="flex items-start gap-2 rounded-xl bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-200 leading-relaxed">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <span>{t.splitPreloadFailedWarning(lastResult.failed, lastResult.total)}</span>
+          </div>
+        )}
 
         {/* Progress or action buttons */}
         {isPreloading ? (

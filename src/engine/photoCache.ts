@@ -41,14 +41,29 @@ export function getActiveSplitPhotoEvent(
 export function getSafeMaxEntriesForQuality(quality: SplitPhotoQuality = 'medium'): number {
   switch (quality) {
     case 'original':
-      return 40;
+      return 60;
     case 'large':
-      return 100;
+      return 250;
     case 'medium':
-      return 450;
+      return 1000;
     case 'small':
-      return 800;
+      return 1500;
   }
+}
+
+export interface EnsurePhotoOptions {
+  requireCors?: boolean;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+export interface PreloadAllResult {
+  loaded: number;
+  failed: number;
+  total: number;
+  totalDatasetPhotos: number;
+  capped: boolean;
+  cancelled: boolean;
 }
 
 /**
@@ -67,6 +82,10 @@ export class PhotoCacheManager {
         this.set(obsId, img, 'medium');
       });
     }
+  }
+
+  private isCorsSafe(img: HTMLImageElement): boolean {
+    return img.crossOrigin === 'anonymous';
   }
 
   setMaxEntries(nextMax: number): void {
@@ -119,63 +138,79 @@ export class PhotoCacheManager {
 
   /**
    * Deduplicated in-flight load using loadPhotoWithFallback(url), keyed by `${obsId}:${quality}`.
-   * Resolves null on error or missing URL.
+   * Resolves null on error, abort, or missing URL.
    */
   ensurePhotoLoaded(
     obsId: number,
     url: string | undefined,
-    quality: SplitPhotoQuality = 'medium'
+    quality: SplitPhotoQuality = 'medium',
+    options: EnsurePhotoOptions = {}
   ): Promise<HTMLImageElement | null> {
+    const requireCors = Boolean(options.requireCors);
     const cached = this.getCached(obsId, quality);
-    if (cached) {
+    if (cached && (!requireCors || this.isCorsSafe(cached))) {
       return Promise.resolve(cached);
     }
-    if (!url) {
+    if (!url || options.signal?.aborted) {
       return Promise.resolve(null);
     }
 
-    const key = this.makeKey(obsId, quality);
-    const pending = this.inFlight.get(key);
+    const corsKey = `${obsId}:${quality}:cors`;
+    const anyKey = `${obsId}:${quality}:any`;
+    const pending = requireCors
+      ? this.inFlight.get(corsKey)
+      : this.inFlight.get(corsKey) || this.inFlight.get(anyKey);
     if (pending) {
       return pending;
     }
 
-    const loadPromise = loadPhotoWithFallback(url)
+    const inFlightKey = requireCors ? corsKey : anyKey;
+    const loadPromise = loadPhotoWithFallback(url, {
+      useProxyFallback: requireCors,
+      timeoutMs: options.timeoutMs,
+      signal: options.signal,
+    })
       .then((img) => {
-        this.set(obsId, img, quality);
+        const current = this.cache.get(this.makeKey(obsId, quality));
+        if (requireCors || !current || !this.isCorsSafe(current)) {
+          this.set(obsId, img, quality);
+        }
         return img;
       })
       .catch(() => null)
       .finally(() => {
-        this.inFlight.delete(key);
+        this.inFlight.delete(inFlightKey);
       });
 
-    this.inFlight.set(key, loadPromise);
+    this.inFlight.set(inFlightKey, loadPromise);
     return loadPromise;
   }
 
   /**
    * Prefetches up to `lookAhead` (default 10) upcoming photo-bearing events after `currentIndex`
-   * at the given quality.
+   * at the given quality while capping active in-flight connections.
    */
   prefetchWindow(
     events: ObsEvent[],
     currentIndex: number,
     lookAhead = 10,
-    quality: SplitPhotoQuality = 'medium'
+    quality: SplitPhotoQuality = 'medium',
+    maxConcurrent = 6
   ): void {
-    if (lookAhead <= 0 || events.length === 0) return;
+    if (lookAhead <= 0 || maxConcurrent <= 0 || events.length === 0) return;
 
     let scheduled = 0;
     const startIdx = Math.max(0, currentIndex + 1);
     for (let i = startIdx; i < events.length && scheduled < lookAhead; i++) {
+      if (this.inFlight.size >= maxConcurrent) break;
+
       const ev = events[i];
       const url = getObservationPhotoUrl(ev.observation, quality);
       if (!url) continue;
 
       scheduled++;
       if (!this.has(ev.id, quality)) {
-        void this.ensurePhotoLoaded(ev.id, url, quality);
+        void this.ensurePhotoLoaded(ev.id, url, quality, { requireCors: false });
       }
     }
   }
@@ -206,63 +241,128 @@ export class PhotoCacheManager {
   }
 
   /**
-   * Preloads all unique photo-bearing events in `events` at `quality` with bounded concurrency.
+   * Preloads unique photo-bearing events in `events` at `quality` starting from `startIndex`
+   * (wrapping around while respecting the quality-aware safe LRU capacity cap).
    */
   async preloadAll(
     events: ObsEvent[],
     quality: SplitPhotoQuality = 'medium',
     options?: {
       concurrency?: number;
-      onProgress?: (loaded: number, total: number) => void;
+      startIndex?: number;
+      requireCors?: boolean;
+      timeoutMs?: number;
+      signal?: AbortSignal;
+      onProgress?: (
+        completed: number,
+        total: number,
+        detail?: { loaded: number; failed: number }
+      ) => void;
       shouldCancel?: () => boolean;
     }
-  ): Promise<{ loaded: number; total: number; cancelled: boolean }> {
+  ): Promise<PreloadAllResult> {
     const seenIds = new Set<number>();
-    const targets: { id: number; url: string }[] = [];
+    const allTargets: { id: number; url: string }[] = [];
 
-    for (const ev of events) {
-      if (seenIds.has(ev.id)) continue;
-      const url = getObservationPhotoUrl(ev.observation, quality);
-      if (!url) continue;
-      seenIds.add(ev.id);
-      targets.push({ id: ev.id, url });
+    if (events.length > 0) {
+      const startIndex = Math.max(0, Math.min(events.length - 1, options?.startIndex ?? 0));
+      for (let i = startIndex; i < events.length; i++) {
+        const ev = events[i];
+        if (seenIds.has(ev.id)) continue;
+        const url = getObservationPhotoUrl(ev.observation, quality);
+        if (!url) continue;
+        seenIds.add(ev.id);
+        allTargets.push({ id: ev.id, url });
+      }
+      for (let i = 0; i < startIndex; i++) {
+        const ev = events[i];
+        if (seenIds.has(ev.id)) continue;
+        const url = getObservationPhotoUrl(ev.observation, quality);
+        if (!url) continue;
+        seenIds.add(ev.id);
+        allTargets.push({ id: ev.id, url });
+      }
     }
 
-    const total = targets.length;
-    if (total === 0) {
-      options?.onProgress?.(0, 0);
-      return { loaded: 0, total: 0, cancelled: false };
+    const totalDatasetPhotos = allTargets.length;
+    if (totalDatasetPhotos === 0) {
+      options?.onProgress?.(0, 0, { loaded: 0, failed: 0 });
+      return {
+        loaded: 0,
+        failed: 0,
+        total: 0,
+        totalDatasetPhotos: 0,
+        capped: false,
+        cancelled: false,
+      };
     }
 
-    // Expand LRU capacity up to the safe quality cap so preloaded photos fit cleanly in renderer RAM
     const safeCap = getSafeMaxEntriesForQuality(quality);
+    const capped = totalDatasetPhotos > safeCap;
+    const preloadTargets = capped ? allTargets.slice(0, safeCap) : allTargets;
+    const total = preloadTargets.length;
+
+    // Expand LRU capacity up to the safe quality cap so preloaded photos are never evicted mid-preload
     const desiredCap = Math.min(safeCap, Math.max(this.maxEntries, total + 20));
     this.setMaxEntries(desiredCap);
 
+    const requireCors = Boolean(options?.requireCors);
     let loaded = 0;
+    let failed = 0;
     let nextIdx = 0;
     let cancelled = false;
     const concurrency = Math.max(1, Math.min(options?.concurrency ?? 6, total));
 
-    options?.onProgress?.(0, total);
+    options?.onProgress?.(0, total, { loaded: 0, failed: 0 });
 
     const worker = async () => {
       while (nextIdx < total) {
-        if (options?.shouldCancel?.()) {
+        if (options?.shouldCancel?.() || options?.signal?.aborted) {
           cancelled = true;
           return;
         }
         const idx = nextIdx++;
-        const item = targets[idx];
-        await this.ensurePhotoLoaded(item.id, item.url, quality);
-        loaded++;
-        options?.onProgress?.(loaded, total);
+        const item = preloadTargets[idx];
+
+        const existing = this.getCached(item.id, quality);
+        if (existing && (!requireCors || this.isCorsSafe(existing))) {
+          loaded++;
+          options?.onProgress?.(loaded + failed, total, { loaded, failed });
+          continue;
+        }
+
+        const img = await this.ensurePhotoLoaded(item.id, item.url, quality, {
+          requireCors,
+          timeoutMs: options?.timeoutMs,
+          signal: options?.signal,
+        });
+
+        if (options?.shouldCancel?.() || options?.signal?.aborted) {
+          if (img) loaded++;
+          cancelled = true;
+          options?.onProgress?.(loaded + failed, total, { loaded, failed });
+          return;
+        }
+
+        if (img) {
+          loaded++;
+        } else {
+          failed++;
+        }
+        options?.onProgress?.(loaded + failed, total, { loaded, failed });
       }
     };
 
     await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
-    return { loaded, total, cancelled };
+    return {
+      loaded,
+      failed,
+      total,
+      totalDatasetPhotos,
+      capped,
+      cancelled,
+    };
   }
 
   clear(): void {

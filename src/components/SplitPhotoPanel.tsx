@@ -1,5 +1,7 @@
-import React from 'react';
-import { ArrowUpRight, Calendar, MapPin, Star, MessageSquare } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useRef } from 'react';
+import { ArrowUpRight, Calendar, Loader2, MapPin, Star, MessageSquare } from 'lucide-react';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 import { ObsEvent } from '../types/timeline';
 import { SplitPhotoScope, SplitPhotoQuality } from '../types/export';
 import { SplitIntroInfo } from '../engine/dopamineCanvas';
@@ -17,6 +19,8 @@ export interface SplitPhotoPanelProps {
   isPortraitStack?: boolean;
   className?: string;
   introInfo?: SplitIntroInfo;
+  cachedImage?: HTMLImageElement | null;
+  isLoadingPhoto?: boolean;
 }
 
 export const SplitPhotoPanel: React.FC<SplitPhotoPanelProps> = ({
@@ -27,8 +31,85 @@ export const SplitPhotoPanel: React.FC<SplitPhotoPanelProps> = ({
   isPortraitStack = false,
   className = '',
   introInfo,
+  cachedImage = null,
+  isLoadingPhoto = false,
 }) => {
   const t = translations[locale];
+  const photoContainerRef = useRef<HTMLDivElement>(null);
+  const photoCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  const hasCachedBitmap = Boolean(
+    cachedImage &&
+      cachedImage.complete !== false &&
+      cachedImage.naturalWidth > 0 &&
+      cachedImage.naturalHeight > 0
+  );
+
+  useIsomorphicLayoutEffect(() => {
+    if (
+      !event ||
+      !cachedImage ||
+      cachedImage.complete === false ||
+      cachedImage.naturalWidth <= 0 ||
+      cachedImage.naturalHeight <= 0
+    ) {
+      return;
+    }
+
+    const container = photoContainerRef.current;
+    const canvas = photoCanvasRef.current;
+    if (!container || !canvas) return;
+
+    const drawCover = () => {
+      const rect = container.getBoundingClientRect();
+      const cssW = rect.width;
+      const cssH = rect.height;
+      if (cssW <= 0 || cssH <= 0) return;
+
+      const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+      const targetW = Math.max(1, Math.round(cssW * dpr));
+      const targetH = Math.max(1, Math.round(cssH * dpr));
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const iw = cachedImage.naturalWidth;
+      const ih = cachedImage.naturalHeight;
+      const containerRatio = targetW / targetH;
+      const imgRatio = iw / ih;
+
+      let sx = 0;
+      let sy = 0;
+      let sw = iw;
+      let sh = ih;
+
+      if (imgRatio > containerRatio) {
+        sw = ih * containerRatio;
+        sx = (iw - sw) / 2;
+      } else {
+        sh = iw / containerRatio;
+        sy = (ih - sh) / 2;
+      }
+
+      ctx.clearRect(0, 0, targetW, targetH);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(cachedImage, sx, sy, sw, sh, 0, 0, targetW, targetH);
+    };
+
+    drawCover();
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      drawCover();
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [event, cachedImage, isPortraitStack]);
 
   if (!event) {
     const startFmt = introInfo?.startDate ? formatLocalizedDate(introInfo.startDate, locale) : '';
@@ -169,16 +250,31 @@ export const SplitPhotoPanel: React.FC<SplitPhotoPanelProps> = ({
     >
       {/* Photo container */}
       <div
+        ref={photoContainerRef}
         className={`${
           isPortraitStack ? 'w-1/2 h-full' : 'w-full flex-1 min-h-0'
-        } rounded-xl overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center`}
+        } rounded-xl overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center relative`}
       >
-        {photoUrl ? (
-          <img
-            src={photoUrl}
-            alt={scientificName || commonName}
-            className="w-full h-full object-cover"
+        {hasCachedBitmap ? (
+          <canvas
+            ref={photoCanvasRef}
+            role="img"
+            aria-label={scientificName || commonName}
+            className="w-full h-full block"
           />
+        ) : photoUrl ? (
+          isLoadingPhoto ? (
+            <div className="w-full h-full flex items-center justify-center" aria-label={t.loading}>
+              <Loader2 className="w-6 h-6 animate-spin text-emerald-400/80" />
+            </div>
+          ) : (
+            <img
+              key={`${obs.id}:${photoQuality}`}
+              src={photoUrl}
+              alt={scientificName || commonName}
+              className="w-full h-full object-cover"
+            />
+          )
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center gap-2 p-4 text-center">
             <svg
