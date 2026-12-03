@@ -27,6 +27,7 @@ MyiNatAnimated/
 │   │   ├── SearchForm.tsx          # Formulář s našeptávačem taxonu/regionu, importem URL a sdílením
 │   │   ├── SpeedSlider.tsx         # Ovladač rychlosti přehrávání a exportu
 │   │   ├── SplitPhotoPanel.tsx     # Levý/horní panel s fotografií a metadaty pro split-screen režim
+│   │   ├── SplitPreloadDialog.tsx  # Dialog pro volbu přednačtení všech fotografií ve split-screen režimu
 │   │   ├── TimelineScrubber.tsx    # Časová osa s podporou hraničních úchytů pro ořez rozsahu
 │   │   └── TimingControlsPopover.tsx # Popover Nastavení (tempo, kamera, seskupování bodů, zvukové sady)
 │   ├── engine/

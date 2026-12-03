@@ -109,7 +109,7 @@ export const SplitPhotoPanel: React.FC<SplitPhotoPanelProps> = ({
                 </div>
               )}
 
-              <div className="pt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold tabular-nums">
+              <div className="pt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs font-semibold tabular-nums">
                 <span className="text-slate-300">
                   {t.observationsLabel}{' '}
                   <span className="text-white">{introInfo.totalObservations}</span>

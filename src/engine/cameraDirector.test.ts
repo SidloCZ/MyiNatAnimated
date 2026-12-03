@@ -959,4 +959,84 @@ describe('cameraDirector', () => {
       prevZoom = cam.zoom;
     }
   });
+
+  it('applies flightZoomOffset (-4.0 .. +3.0) smoothly without violating 50ms zoom bounds (Krok 13)', () => {
+    const baseMs = Date.parse('2026-07-12T09:00:00Z');
+    const observations: InatObservation[] = [];
+
+    // Cluster 1 at [14.40, 50.08]
+    for (let i = 0; i < 4; i++) {
+      const obs = makeObs(700 + i, 14.40 + i * 0.0001, 50.08, 11);
+      obs.time_observed_at = new Date(baseMs + i * 60_000).toISOString();
+      obs.observed_on = '2026-07-12';
+      observations.push(obs);
+    }
+    // Cluster 2 ~30 km east at [14.82, 50.08]
+    for (let i = 0; i < 4; i++) {
+      const obs = makeObs(710 + i, 14.82 + i * 0.0001, 50.08, 11);
+      obs.time_observed_at = new Date(baseMs + (60 + i) * 60_000).toISOString();
+      obs.observed_on = '2026-07-12';
+      observations.push(obs);
+    }
+
+    const tlHighAlt = buildTimeline(observations, {
+      pointsPerSecond: 5,
+      flightSpeedMultiplier: 1.0,
+      flightZoomOffset: -2.5,
+      sequenceBaseZoom: 14.5,
+      viewportWidth: 1280,
+      viewportHeight: 720,
+    });
+    const tlDefault = buildTimeline(observations, {
+      pointsPerSecond: 5,
+      flightSpeedMultiplier: 1.0,
+      flightZoomOffset: 0,
+      sequenceBaseZoom: 14.5,
+      viewportWidth: 1280,
+      viewportHeight: 720,
+    });
+    const tlLowAlt = buildTimeline(observations, {
+      pointsPerSecond: 5,
+      flightSpeedMultiplier: 1.0,
+      flightZoomOffset: 2.0,
+      sequenceBaseZoom: 14.5,
+      viewportWidth: 1280,
+      viewportHeight: 720,
+    });
+
+    const arcFlightMidZoomOf = (tl: typeof tlDefault) => {
+      const evEnd = tl.events[3];
+      const kf = tl.cameraKeyframes.find((k) => k.t >= evEnd.t && k.flight && k.flight.duration > 0)!;
+      return interpolateCamera(tl.cameraKeyframes, kf.t + kf.flight!.duration * 0.5).zoom;
+    };
+
+    const zHighAlt = arcFlightMidZoomOf(tlHighAlt);
+    const zDefault = arcFlightMidZoomOf(tlDefault);
+    const zLowAlt = arcFlightMidZoomOf(tlLowAlt);
+
+    expect(zHighAlt).toBeLessThan(zDefault - 1.5);
+    expect(zLowAlt).toBeGreaterThan(zDefault + 1.2);
+
+    // Extreme offsets (-4.0, +3.0) at 1x and 2x speed still keep 50ms zoom delta < 0.20
+    for (const offset of [-4.0, 3.0]) {
+      for (const speed of [1.0, 2.0]) {
+        const tlExtreme = buildTimeline(observations, {
+          pointsPerSecond: 5,
+          flightSpeedMultiplier: speed,
+          flightZoomOffset: offset,
+          sequenceBaseZoom: 15.0,
+          viewportWidth: 1280,
+          viewportHeight: 720,
+        });
+        let prevZoom: number | null = null;
+        for (let t = 0; t <= tlExtreme.duration; t += 0.05) {
+          const cam = interpolateCamera(tlExtreme.cameraKeyframes, t);
+          if (prevZoom !== null) {
+            expect(Math.abs(cam.zoom - prevZoom)).toBeLessThan(0.20);
+          }
+          prevZoom = cam.zoom;
+        }
+      }
+    }
+  });
 });

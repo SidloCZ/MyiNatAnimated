@@ -142,4 +142,60 @@ describe('photoCache', () => {
     expect(getActiveSplitPhotoEvent(events, 3.5, 'all', 'medium')?.id).toBe(2);
     expect(getActiveSplitPhotoEvent(events, 4.5, 'all', 'medium')?.id).toBe(4);
   });
+
+  it('counts unique photo events and supports preloadAll with expanded LRU capacity and cancellation', async () => {
+    const originalImage = globalThis.Image;
+    try {
+      // @ts-expect-error Mocking Image for Node test environment
+      globalThis.Image = class {
+        crossOrigin = '';
+        src = '';
+        naturalWidth = 400;
+        naturalHeight = 300;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+
+        constructor() {
+          setTimeout(() => {
+            if (this.onload) this.onload();
+          }, 5);
+        }
+      };
+
+      const cache = new PhotoCacheManager({ maxEntries: 2 });
+      const events = [
+        makeEvent(101, 1, false, 'https://static.inaturalist.org/photos/101/square.jpg'),
+        makeEvent(102, 2, false),
+        makeEvent(103, 3, false, 'https://static.inaturalist.org/photos/103/square.jpg'),
+        makeEvent(104, 4, true, 'https://static.inaturalist.org/photos/104/square.jpg'),
+      ];
+
+      expect(cache.countPhotoEvents(events, 'medium')).toEqual({ total: 3, uncached: 3 });
+
+      const progressCalls: [number, number][] = [];
+      const res = await cache.preloadAll(events, 'medium', {
+        concurrency: 2,
+        onProgress: (loaded, total) => progressCalls.push([loaded, total]),
+      });
+
+      expect(res).toEqual({ loaded: 3, total: 3, cancelled: false });
+      expect(progressCalls[0]).toEqual([0, 3]);
+      expect(progressCalls[progressCalls.length - 1]).toEqual([3, 3]);
+      expect(cache.countPhotoEvents(events, 'medium')).toEqual({ total: 3, uncached: 0 });
+
+      // Test cancellation on fresh quality
+      let cancelFlag = false;
+      const cancelRes = await cache.preloadAll(events, 'large', {
+        concurrency: 1,
+        onProgress: (loaded) => {
+          if (loaded >= 1) cancelFlag = true;
+        },
+        shouldCancel: () => cancelFlag,
+      });
+      expect(cancelRes.cancelled).toBe(true);
+      expect(cancelRes.loaded).toBeLessThan(3);
+    } finally {
+      globalThis.Image = originalImage;
+    }
+  });
 });

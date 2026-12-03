@@ -12,6 +12,7 @@ import {
   resolvePausedMapClickAction,
   saveMapStyle,
 } from './Player';
+import { SplitPreloadDialog } from './SplitPreloadDialog';
 import { ObsEvent, TimelineData } from '../types/timeline';
 import { InatObservation } from '../types/inat';
 import { PreloadedSprites } from '../engine/spriteAtlas';
@@ -309,11 +310,39 @@ describe('Player SSR markup integration', () => {
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('Overlay card');
     expect(html).toContain('Split-screen');
+    expect(html).toContain('ml-auto justify-end');
+    expect(html).not.toContain('accent-emerald-500');
     // Top Header Overlay Bar lives inside the Map container wrapper (after <canvas>)
     const canvasPos = html.indexOf('<canvas');
     const backBtnPos = html.indexOf('Back</button>');
     expect(canvasPos).toBeGreaterThan(-1);
     expect(backBtnPos).toBeGreaterThan(canvasPos);
     expect(EMOJI_REGEX.test(html)).toBe(false);
+  });
+
+  it('renders SplitPreloadDialog cleanly with quality selector, counts, and zero emojis', () => {
+    const dialogHtml = renderToStaticMarkup(
+      React.createElement(SplitPreloadDialog, {
+        isOpen: true,
+        photoCount: 42,
+        uncachedCount: 38,
+        selectedQuality: 'medium',
+        onSelectQuality: vi.fn(),
+        isPreloading: false,
+        progress: null,
+        onPreloadAll: vi.fn(),
+        onStreamOnly: vi.fn(),
+        onCancelPreload: vi.fn(),
+        onClose: vi.fn(),
+        locale: 'cs',
+      })
+    );
+
+    expect(dialogHtml).toContain('Přednačíst fotografie pro všechna pozorování?');
+    expect(dialogHtml).toContain('42');
+    expect(dialogHtml).toContain('Přednačíst vše');
+    expect(dialogHtml).toContain('Načítat průběžně');
+    expect(dialogHtml).toContain('<svg');
+    expect(EMOJI_REGEX.test(dialogHtml)).toBe(false);
   });
 });

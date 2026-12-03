@@ -828,7 +828,10 @@ function drawSplitIntroCard(
       ctx.font = italic
         ? `italic ${Math.round(12.5 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`
         : valFont;
-      ctx.fillText(truncateText(ctx, value, Math.max(20, contentMaxW - lblW)), cardX + innerPad + lblW, cursorY);
+      const truncatedVal = truncateText(ctx, value, Math.max(20, contentMaxW - lblW - 8 * scale));
+      const valW = ctx.measureText(truncatedVal).width;
+      const valX = Math.max(cardX + innerPad + lblW + 4 * scale, cardX + cardW - innerPad - valW);
+      ctx.fillText(truncatedVal, valX, cursorY);
       cursorY += rowGap;
     };
 
@@ -859,28 +862,61 @@ function drawSplitIntroCard(
     if (cursorY <= maxCreditY) {
       const obsWord = t.hudObsLabel.replace(/:\s*$/, '');
       const spWord = t.hudSpeciesLabel.replace(/:\s*$/, '');
-      const parts = [
-        `${obsWord}: ${introInfo.totalObservations}`,
-        `${spWord}: ${introInfo.totalSpecies}`,
+      const countSegments: { label: string; value: string; valueColor: string }[] = [
+        { label: `${obsWord}: `, value: `${introInfo.totalObservations}`, valueColor: '#ffffff' },
+        { label: `${spWord}: `, value: `${introInfo.totalSpecies}`, valueColor: '#74ac00' },
       ];
       if (typeof introInfo.totalHighlights === 'number' && introInfo.totalHighlights > 0) {
-        parts.push(`${t.introHighlightsLabel}: ${introInfo.totalHighlights}`);
+        countSegments.push({
+          label: `${t.introHighlightsLabel}: `,
+          value: `${introInfo.totalHighlights}`,
+          valueColor: '#fbbf24',
+        });
       }
-      ctx.fillStyle = '#cbd5e1';
-      ctx.font = `600 ${Math.round(12 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-      ctx.fillText(truncateText(ctx, parts.join(' · '), contentMaxW), cardX + innerPad, cursorY);
+
+      const countFont = `600 ${Math.round(12 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+      ctx.font = countFont;
+      const measured = countSegments.map((seg) => ({
+        ...seg,
+        labelW: ctx.measureText(seg.label).width,
+        valW: ctx.measureText(seg.value).width,
+      }));
+      const totalSegW = measured.reduce((acc, seg) => acc + seg.labelW + seg.valW, 0);
+
+      if (measured.length > 1 && totalSegW < contentMaxW) {
+        const gapW = (contentMaxW - totalSegW) / (measured.length - 1);
+        let drawX = cardX + innerPad;
+        for (const seg of measured) {
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillText(seg.label, drawX, cursorY);
+          ctx.fillStyle = seg.valueColor;
+          ctx.fillText(seg.value, drawX + seg.labelW, cursorY);
+          drawX += seg.labelW + seg.valW + gapW;
+        }
+      } else {
+        const fallbackLine = measured.map((s) => `${s.label}${s.value}`).join(' · ');
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillText(truncateText(ctx, fallbackLine, contentMaxW), cardX + innerPad, cursorY);
+      }
     }
   }
 
-  // Author credit + URL at card bottom
-  const creditText = `${t.introAuthorCredit} · ${t.introProjectUrl}`;
-  ctx.fillStyle = '#87c400';
-  ctx.font = `600 ${Math.round(11.5 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-  ctx.fillText(
-    truncateText(ctx, creditText, contentMaxW),
-    cardX + innerPad,
-    cardY + cardH - innerPad
-  );
+  // Author credit + URL at card bottom (justified edge-to-edge when space allows)
+  const creditFont = `600 ${Math.round(11.5 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+  ctx.font = creditFont;
+  const authorW = ctx.measureText(t.introAuthorCredit).width;
+  const urlW = ctx.measureText(t.introProjectUrl).width;
+  const bottomY = cardY + cardH - innerPad;
+  if (authorW + urlW + 10 * scale <= contentMaxW) {
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillText(t.introAuthorCredit, cardX + innerPad, bottomY);
+    ctx.fillStyle = '#87c400';
+    ctx.fillText(t.introProjectUrl, cardX + cardW - innerPad - urlW, bottomY);
+  } else {
+    const creditText = `${t.introAuthorCredit} · ${t.introProjectUrl}`;
+    ctx.fillStyle = '#87c400';
+    ctx.fillText(truncateText(ctx, creditText, contentMaxW), cardX + innerPad, bottomY);
+  }
 }
 
 function drawSplitBottomLeftStats(

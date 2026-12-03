@@ -1,7 +1,49 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { SlidersHorizontal, Sparkles, Volume2 } from 'lucide-react';
 import { SoundSetKey, TimelinePacingSettings } from '../types/timeline';
 import { Language, translations } from '../i18n/translations';
+
+interface SettingLabelWithTooltipProps {
+  label: string;
+  helpText: string;
+  placement?: 'above' | 'below';
+}
+
+const SettingLabelWithTooltip: React.FC<SettingLabelWithTooltipProps> = ({
+  label,
+  helpText,
+  placement = 'below',
+}) => {
+  const [open, setOpen] = useState(false);
+  const tooltipId = useId();
+
+  return (
+    <>
+      <span
+        tabIndex={0}
+        aria-describedby={open ? tooltipId : undefined}
+        onMouseEnter={() => setOpen(true)}
+        onMouseLeave={() => setOpen(false)}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        className="text-slate-300 font-medium border-b border-dotted border-slate-500 pb-0.5 cursor-help focus:outline-none focus:text-white focus:border-emerald-400 transition-colors"
+      >
+        {label}
+      </span>
+      {open && (
+        <div
+          id={tooltipId}
+          role="tooltip"
+          className={`absolute left-0 right-0 ${
+            placement === 'above' ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
+          } z-50 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200 leading-relaxed shadow-2xl pointer-events-none`}
+        >
+          {helpText}
+        </div>
+      )}
+    </>
+  );
+};
 
 export interface TimingControlsPopoverProps {
   value: TimelinePacingSettings;
@@ -76,6 +118,14 @@ export const TimingControlsPopover: React.FC<TimingControlsPopoverProps> = ({
     });
   };
 
+  const handleFlightZoomChange = (flightZoomOffset: number) => {
+    onChange({
+      ...value,
+      isAuto: false,
+      flightZoomOffset,
+    });
+  };
+
   const handleCardDurationChange = (cardDurationSeconds: number) => {
     onChange({
       ...value,
@@ -117,6 +167,8 @@ export const TimingControlsPopover: React.FC<TimingControlsPopoverProps> = ({
   };
 
   const combineOverlapping = Boolean(value.combineOverlappingPoints);
+  const flightZoomOffset = value.flightZoomOffset ?? 0;
+  const formattedFlightZoomOffset = `${flightZoomOffset > 0 ? '+' : ''}${flightZoomOffset.toFixed(1)}`;
 
   const handleToggleCombineOverlapping = () => {
     onChange({
@@ -193,9 +245,9 @@ export const TimingControlsPopover: React.FC<TimingControlsPopoverProps> = ({
             </div>
 
             {/* 1. Point placement rate */}
-            <div className="space-y-1">
+            <div className="relative space-y-1">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-300 font-medium">{t.pointRateLabel}</span>
+                <SettingLabelWithTooltip label={t.pointRateLabel} helpText={t.pointRateHelp} />
                 <span className="tabular-nums font-semibold text-emerald-400">
                   {value.pointsPerSecond.toFixed(1)}&nbsp;{t.pointRateUnit}
                 </span>
@@ -213,9 +265,9 @@ export const TimingControlsPopover: React.FC<TimingControlsPopoverProps> = ({
             </div>
 
             {/* 2. Camera flight speed */}
-            <div className="space-y-1">
+            <div className="relative space-y-1">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-300 font-medium">{t.flightSpeedLabel}</span>
+                <SettingLabelWithTooltip label={t.flightSpeedLabel} helpText={t.flightSpeedHelp} />
                 <span className="tabular-nums font-semibold text-emerald-400">
                   {value.flightSpeedMultiplier.toFixed(1)}×
                 </span>
@@ -232,10 +284,30 @@ export const TimingControlsPopover: React.FC<TimingControlsPopoverProps> = ({
               />
             </div>
 
-            {/* 3. Card display duration */}
-            <div className="space-y-1">
+            {/* 3. Flight zoom offset (-4.0 .. +3.0) */}
+            <div className="relative space-y-1">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-300 font-medium">{t.cardDurationLabel}</span>
+                <SettingLabelWithTooltip label={t.flightZoomLabel} helpText={t.flightZoomHelp} />
+                <span className="tabular-nums font-semibold text-emerald-400">
+                  {formattedFlightZoomOffset}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={-4}
+                max={3}
+                step={0.2}
+                value={flightZoomOffset}
+                onChange={(e) => handleFlightZoomChange(Number(e.target.value))}
+                aria-label={t.flightZoomLabel}
+                className={sliderClass}
+              />
+            </div>
+
+            {/* 4. Card display duration */}
+            <div className="relative space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <SettingLabelWithTooltip label={t.cardDurationLabel} helpText={t.cardDurationHelp} />
                 <span className="tabular-nums font-semibold text-emerald-400">
                   {value.cardDurationSeconds.toFixed(1)}&nbsp;s
                 </span>
@@ -252,10 +324,10 @@ export const TimingControlsPopover: React.FC<TimingControlsPopoverProps> = ({
               />
             </div>
 
-            {/* 4. Sequence base zoom */}
-            <div className="space-y-1">
+            {/* 5. Sequence base zoom */}
+            <div className="relative space-y-1">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-300 font-medium">{t.sequenceZoomLabel}</span>
+                <SettingLabelWithTooltip label={t.sequenceZoomLabel} helpText={t.sequenceZoomHelp} />
                 <span className="tabular-nums font-semibold text-emerald-400">
                   {value.sequenceBaseZoom.toFixed(1)}
                 </span>
@@ -272,10 +344,14 @@ export const TimingControlsPopover: React.FC<TimingControlsPopoverProps> = ({
               />
             </div>
 
-            {/* 5. Gradual zoom-in rate over sequences */}
-            <div className="space-y-1">
+            {/* 6. Gradual zoom-in rate over sequences */}
+            <div className="relative space-y-1">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-300 font-medium">{t.gradualZoomLabel}</span>
+                <SettingLabelWithTooltip
+                  label={t.gradualZoomLabel}
+                  helpText={t.gradualZoomHelp}
+                  placement="above"
+                />
                 <span className="tabular-nums font-semibold text-emerald-400">
                   +{value.sequenceZoomRate.toFixed(2)}&nbsp;{t.gradualZoomUnit}
                 </span>
@@ -292,10 +368,14 @@ export const TimingControlsPopover: React.FC<TimingControlsPopoverProps> = ({
               />
             </div>
 
-            {/* 6. Sequence spatial span limit */}
-            <div className="space-y-1">
+            {/* 7. Sequence spatial span limit */}
+            <div className="relative space-y-1">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-300 font-medium">{t.sequenceSpanLabel}</span>
+                <SettingLabelWithTooltip
+                  label={t.sequenceSpanLabel}
+                  helpText={t.sequenceSpanHelp}
+                  placement="above"
+                />
                 <span className="tabular-nums font-semibold text-emerald-400">
                   {value.sequenceMaxSpanKm.toFixed(1)}&nbsp;km
                 </span>

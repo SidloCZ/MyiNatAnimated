@@ -50,6 +50,7 @@ export interface TimelinePacingSettings {
   isAuto: boolean;
   pointsPerSecond: number; // Point placement rate within clusters (1.0 .. 20.0)
   flightSpeedMultiplier: number; // Camera flight speed multiplier (0.4 .. 2.5)
+  flightZoomOffset?: number; // Altitude offset during flights (-4.0 .. +3.0 zoom levels, default 0)
   cardDurationSeconds: number; // Highlight card display duration in seconds (0.5 .. 6.0)
   sequenceBaseZoom: number; // Base zoom level on local sequences (5.0 .. 23.0)
   sequenceZoomRate: number; // Gradual zoom-in rate while staying over a sequence (0.0 .. 0.6 zoom/s)

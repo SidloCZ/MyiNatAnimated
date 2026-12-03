@@ -153,6 +153,10 @@ describe('TimingControlsPopover (Settings)', () => {
     );
 
     expect(htmlEn).toContain('Settings');
+    expect(htmlEn).toContain('Flight zoom');
+    expect(htmlEn).toContain('min="-4"');
+    expect(htmlEn).toContain('max="3"');
+    expect(htmlEn).toContain('border-dotted');
     expect(htmlEn).toContain('role="switch"');
     expect(htmlEn).toContain('aria-checked="true"');
     expect(htmlEn).toContain('Combine overlapping points');
@@ -177,6 +181,7 @@ describe('TimingControlsPopover (Settings)', () => {
     );
 
     expect(htmlCs).toContain('Nastavení');
+    expect(htmlCs).toContain('Zoom při přeletu');
     expect(htmlCs).toContain('aria-checked="false"');
     expect(htmlCs).toContain('Klasická');
     expect(htmlCs).toContain('Hlasy taxonů');

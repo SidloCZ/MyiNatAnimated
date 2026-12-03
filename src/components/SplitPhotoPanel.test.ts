@@ -74,6 +74,7 @@ describe('SplitPhotoPanel', () => {
     expect(introHtmlEn).not.toContain('capitalize');
     expect(introHtmlEn).toContain('Created by SidloCZ');
     expect(introHtmlEn).toContain('sidlocz.github.io/MyiNatAnimated');
+    expect(introHtmlEn).toContain('justify-between gap-x-3');
     expect(introHtmlEn).not.toContain('Waiting for first highlight');
     expect(EMOJI_REGEX.test(introHtmlEn)).toBe(false);
 

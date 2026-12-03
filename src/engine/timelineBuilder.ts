@@ -28,6 +28,7 @@ export interface TimelineBuilderOptions {
   isolatedDistanceKm?: number;
   pointsPerSecond?: number;
   flightSpeedMultiplier?: number;
+  flightZoomOffset?: number;
   sequenceBaseZoom?: number;
   sequenceZoomRate?: number;
   sequenceMaxSpanKm?: number;
@@ -100,6 +101,7 @@ export function computeAutoPacing(
     isAuto: true,
     pointsPerSecond,
     flightSpeedMultiplier,
+    flightZoomOffset: 0,
     cardDurationSeconds,
     sequenceBaseZoom: 14.1,
     sequenceZoomRate: 0.12,
@@ -120,6 +122,7 @@ export function buildTimeline(
     isolatedDistanceKm = 150,
     pointsPerSecond,
     flightSpeedMultiplier = 1.0,
+    flightZoomOffset = 0,
     sequenceBaseZoom = 14.1,
     sequenceZoomRate = 0.12,
     sequenceMaxSpanKm = SEQUENCE_MAX_SPAN_KM,
@@ -250,7 +253,8 @@ export function buildTimeline(
         dist,
         flightSpeedMultiplier,
         effectiveBaseSeqZoom,
-        seqEndpointCount
+        seqEndpointCount,
+        flightZoomOffset
       );
       if (flightDuration > 0) {
         currentAnimTime += flightDuration;
@@ -273,7 +277,8 @@ export function buildTimeline(
           dist,
           stepEffectiveZoom,
           flightSpeedMultiplier,
-          viewportWidth
+          viewportWidth,
+          flightZoomOffset
         );
         const panDuration =
           targetPanSec > 0 ? Math.max(0, targetPanSec - actualStep) : 0;
@@ -408,6 +413,7 @@ export function buildTimeline(
     viewportWidth,
     viewportHeight,
     arcFlyDistanceKm: 6.5,
+    flightZoomOffset,
     sequenceBaseZoom,
     maxZoom: Math.min(23.5, sequenceBaseZoom + 1.15),
     zoomInRate: sequenceZoomRate,

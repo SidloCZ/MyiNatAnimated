@@ -67,10 +67,16 @@ Implementace probíhá postupně krok za krokem s průběžnou kontrolou a pot
 - [x] při exportu ve split screenu je tam pořád ten box s datumem a počtem pozorování, přesunout ho (jen text, ne celý box) doleva dolů do volného prostoru a zrušit ukazování datumu, pokud přepnu ve splitscreen mode na všechna pozorování. Když jen highlighty, tak se může ukazovat datum právě přidaného bodu. A velikost tohoto textu sjednotit 
 - [x] nahradit "čekání na první pozorování" na začátku při exportu. Místo toho tam ať je "MyInatAnimated" krátce o čem to je a nějaký pěkný souhrn o taxon, místa, které je vybraný, nebo prostě o tom datasetu. A něco o mně, kdo to udělal atd. (Po domluvě s uživatelem vždy aktivní bez vypínacího přepínače v Nastavení.)
 - [x] bruuuh, zase je tam to, co jsme už opravovali, při rychlém přeletu lokalitami tam je místo rychlejšího odzoomování, moc pomalý odzoom, ale rychlý let. což potom dělá to, že se musí načítat moc tiles, místo toho, aby se načetlo méně tyles při odzoomování. Proporcionálně se to má dít. Když je to let na velké vzdálenosti, ale i tak když je to let na malou vzdálenost, ale je to zrovna při sekvenci, takže ten pohyb je stejně dlouhý a rychlý, jako při tom přeletu na velkou vzdálenost. 
+
+## krok 13 opravy a další
 - [ ] je potřeba znovu vytvořit hero fotku, místo generického tečkování byc reálně využil screenshot co ti dodám nebo spustil simulaci a vytvořil to staticky, bez použití genAI na fotku, ale jako statickou stránku nebo pdf, plus tam chybí logo aplikace (které je v svg), je tam jen nějaká sračka
-- [ ] musíme přidat možnost preloadingu fotek když si uživatel zapne split screen mód a zapne zobrazení všech fotek, ať se mu zobrazí otázka, jestli chce pre-load všechny fotky a v jaké kvalitě, nebo nějak ošetřit, aby se fotky stíhaly načítat. 
-- [ ] u přepínadla all observations/highlights only a u vybírání kvlaity fotek mi chybí svg ikonka
-- [ ] opravit tlačítka checkboxy co jsou v map display (nebo jinde) aby nebyly generické, ale aby měly custom styl ve stylu zbytku aplikace (možná je to jen problém meho opera prohlizece)
-- [ ] v settings v temp&camera podtrhnout tečkami jednotlivá nastavení a při hover zobrazit boxík ve kterém bude vysvětlení co to nastavení dělá. 
-- [ ] do settings přidat nastavení pro flight zoom, takže bude možné nastavit oddálení kamery při letu.
-- 
+- [x] musíme přidat možnost preloadingu fotek když si uživatel zapne split screen mód a zapne zobrazení všech fotek, ať se mu zobrazí otázka, jestli chce pre-load všechny fotky a v jaké kvalitě, nebo nějak ošetřit, aby se fotky stíhaly načítat. 
+- [x] u přepínadla all observations/highlights only a u vybírání kvlaity fotek mi chybí svg ikonka
+- [x] opravit tlačítka checkboxy co jsou v map display (nebo jinde) aby nebyly generické, ale aby měly custom styl ve stylu zbytku aplikace (možná je to jen problém meho opera prohlizece)
+- [x] v settings v temp&camera podtrhnout tečkami jednotlivá nastavení a při hover zobrazit boxík ve kterém bude vysvětlení co to nastavení dělá. 
+- [x] do settings přidat nastavení pro flight zoom, takže bude možné nastavit oddálení kamery při letu.
+- [x] při přepunití na splitscreen mod nezarovnávat spodní řádek tlačítek doleva, ale doprava. (myslím řádek s tlačítkem zvuku, kvalitou fotek atd.)
+
+
+## 14
+- [] STATUS_BREAKPOINT při export videa

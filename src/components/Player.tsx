@@ -18,6 +18,9 @@ import {
   Columns2,
   Square,
   Scissors,
+  Star,
+  Images,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { InatObservation } from '../types/inat';
 import {
@@ -66,6 +69,7 @@ import { TimingControlsPopover } from './TimingControlsPopover';
 import { DateRangeCalendar } from './DateRangeCalendar';
 import { ObservationDetailCard } from './ObservationDetailCard';
 import { SplitPhotoPanel } from './SplitPhotoPanel';
+import { SplitPreloadDialog } from './SplitPreloadDialog';
 import {
   DEFAULT_MAP_DISPLAY_SETTINGS,
   ExportConfig,
@@ -403,6 +407,7 @@ export const Player: React.FC<PlayerProps> = ({
       isAuto: true,
       pointsPerSecond: 3.0,
       flightSpeedMultiplier: 1.0,
+      flightZoomOffset: 0,
       cardDurationSeconds: timelineProp.cardDurationSeconds ?? 2.0,
       sequenceBaseZoom: 14.1,
       sequenceZoomRate: 0.12,
@@ -428,6 +433,7 @@ export const Player: React.FC<PlayerProps> = ({
       sequenceType,
       pointsPerSecond: pacingSettings.pointsPerSecond,
       flightSpeedMultiplier: pacingSettings.flightSpeedMultiplier,
+      flightZoomOffset: pacingSettings.flightZoomOffset ?? 0,
       highlightPauseSeconds: pacingSettings.cardDurationSeconds,
       sequenceBaseZoom: pacingSettings.sequenceBaseZoom,
       sequenceZoomRate: pacingSettings.sequenceZoomRate,
@@ -589,10 +595,10 @@ export const Player: React.FC<PlayerProps> = ({
     photoCache.prefetchWindow(
       timeline.events,
       currentPivotIndex,
-      10,
+      splitPhotoScope === 'all' ? 30 : 10,
       splitPhotoQuality
     );
-  }, [layoutMode, timeline.events, currentPivotIndex, splitPhotoQuality, photoCache]);
+  }, [layoutMode, splitPhotoScope, timeline.events, currentPivotIndex, splitPhotoQuality, photoCache]);
 
   // Clear inspected observation detail card automatically when playback starts
   useEffect(() => {
@@ -617,6 +623,16 @@ export const Player: React.FC<PlayerProps> = ({
       map.setPitch(cam.pitch);
     }
   }, [mapDisplaySettings]);
+
+  // Split-screen photo preloading modal state (Krok 13)
+  const [isSplitPreloadOpen, setIsSplitPreloadOpen] = useState(false);
+  const [isPreloadingSplitPhotos, setIsPreloadingSplitPhotos] = useState(false);
+  const [splitPreloadProgress, setSplitPreloadProgress] = useState<{
+    loaded: number;
+    total: number;
+  } | null>(null);
+  const cancelSplitPreloadRef = useRef(false);
+  const dismissedPreloadKeysRef = useRef<Set<string>>(new Set());
 
   // Export modal state
   const [isExportOpen, setIsExportOpen] = useState(false);
@@ -1118,6 +1134,7 @@ export const Player: React.FC<PlayerProps> = ({
           sequenceType,
           pointsPerSecond: pacingSettings.pointsPerSecond,
           flightSpeedMultiplier: pacingSettings.flightSpeedMultiplier,
+          flightZoomOffset: pacingSettings.flightZoomOffset ?? 0,
           highlightPauseSeconds: pacingSettings.cardDurationSeconds,
           sequenceBaseZoom: pacingSettings.sequenceBaseZoom,
           sequenceZoomRate: pacingSettings.sequenceZoomRate,
@@ -1277,6 +1294,7 @@ export const Player: React.FC<PlayerProps> = ({
         sequenceType,
         pointsPerSecond: nextPacing.pointsPerSecond,
         flightSpeedMultiplier: nextPacing.flightSpeedMultiplier,
+        flightZoomOffset: nextPacing.flightZoomOffset ?? 0,
         highlightPauseSeconds: nextPacing.cardDurationSeconds,
         sequenceBaseZoom: nextPacing.sequenceBaseZoom,
         sequenceZoomRate: nextPacing.sequenceZoomRate,
@@ -1653,6 +1671,7 @@ export const Player: React.FC<PlayerProps> = ({
             sequenceType,
             pointsPerSecond: pacingSettings.pointsPerSecond,
             flightSpeedMultiplier: pacingSettings.flightSpeedMultiplier,
+            flightZoomOffset: pacingSettings.flightZoomOffset ?? 0,
             highlightPauseSeconds: pacingSettings.cardDurationSeconds,
             sequenceBaseZoom: pacingSettings.sequenceBaseZoom,
             sequenceZoomRate: pacingSettings.sequenceZoomRate,
@@ -1787,7 +1806,7 @@ export const Player: React.FC<PlayerProps> = ({
         return;
       }
 
-      if (e.key === 'Escape' && inspectedEventRef.current && !isExportOpen && !isDebugOpen) {
+      if (e.key === 'Escape' && inspectedEventRef.current && !isExportOpen && !isDebugOpen && !isSplitPreloadOpen) {
         setInspectedEvent(null);
         return;
       }
@@ -1797,7 +1816,7 @@ export const Player: React.FC<PlayerProps> = ({
         ((e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) ||
           (e.ctrlKey && e.altKey && !e.shiftKey && !e.metaKey));
 
-      if (isDebugShortcut && !isExportOpen) {
+      if (isDebugShortcut && !isExportOpen && !isSplitPreloadOpen) {
         e.preventDefault();
         if (isDebugOpen) {
           setIsDebugOpen(false);
@@ -1807,14 +1826,14 @@ export const Player: React.FC<PlayerProps> = ({
         return;
       }
 
-      if (e.code === 'Space' && !isExportOpen && !isDebugOpen) {
+      if (e.code === 'Space' && !isExportOpen && !isDebugOpen && !isSplitPreloadOpen) {
         e.preventDefault();
         handleTogglePlay();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [handleTogglePlay, isExportOpen, isDebugOpen, openDebugModal]);
+  }, [handleTogglePlay, isExportOpen, isDebugOpen, isSplitPreloadOpen, openDebugModal]);
 
   // Playful magnetic dodge of the big center play button (a few pixels away from the cursor)
   useEffect(() => {
@@ -1829,6 +1848,7 @@ export const Player: React.FC<PlayerProps> = ({
       isExportOpen ||
       isDebugOpen ||
       isCalendarOpen ||
+      isSplitPreloadOpen ||
       inspectedEvent !== null
     ) {
       return;
@@ -1917,6 +1937,7 @@ export const Player: React.FC<PlayerProps> = ({
     isExportOpen,
     isDebugOpen,
     isCalendarOpen,
+    isSplitPreloadOpen,
     inspectedEvent,
   ]);
 
@@ -1930,7 +1951,8 @@ export const Player: React.FC<PlayerProps> = ({
       isStyleMenuOpen ||
       isExportOpen ||
       isDebugOpen ||
-      isCalendarOpen
+      isCalendarOpen ||
+      isSplitPreloadOpen
     ) {
       mapPointerDownRef.current = null;
       return;
@@ -2044,6 +2066,94 @@ export const Player: React.FC<PlayerProps> = ({
     }));
   };
 
+  const renderCustomCheckbox = (
+    checked: boolean,
+    onChange: (next: boolean) => void
+  ) => (
+    <span className="relative inline-flex items-center justify-center shrink-0">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="sr-only peer"
+      />
+      <span
+        aria-hidden="true"
+        className={`w-4 h-4 rounded-[4px] border flex items-center justify-center transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-400/60 ${
+          checked
+            ? 'bg-emerald-500 border-emerald-500 text-slate-950'
+            : 'bg-slate-950 border-slate-600 text-transparent'
+        }`}
+      >
+        <Check className="w-3 h-3 stroke-[3]" />
+      </span>
+    </span>
+  );
+
+  const splitPhotoCounts = useMemo(
+    () => photoCache.countPhotoEvents(timeline.events, splitPhotoQuality),
+    [photoCache, timeline.events, splitPhotoQuality]
+  );
+
+  const maybePromptSplitPreload = useCallback(
+    (nextLayout: PlayerLayoutMode, nextScope: SplitPhotoScope, nextQuality: SplitPhotoQuality) => {
+      if (nextLayout !== 'split' || nextScope !== 'all' || timeline.events.length === 0) return;
+      const key = `${timeline.events.length}:${nextQuality}`;
+      if (dismissedPreloadKeysRef.current.has(key)) return;
+      const counts = photoCache.countPhotoEvents(timeline.events, nextQuality);
+      if (counts.uncached > 0) {
+        setIsPlaying(false);
+        setSplitPreloadProgress(null);
+        setIsSplitPreloadOpen(true);
+      }
+    },
+    [photoCache, timeline.events]
+  );
+
+  const handleLayoutModeChange = (nextLayout: PlayerLayoutMode) => {
+    setLayoutMode(nextLayout);
+    maybePromptSplitPreload(nextLayout, splitPhotoScope, splitPhotoQuality);
+  };
+
+  const handleToggleSplitPhotoScope = () => {
+    const nextScope: SplitPhotoScope = splitPhotoScope === 'highlights' ? 'all' : 'highlights';
+    setSplitPhotoScope(nextScope);
+    maybePromptSplitPreload(layoutMode, nextScope, splitPhotoQuality);
+  };
+
+  const handleStartSplitPreload = async () => {
+    if (isPreloadingSplitPhotos) return;
+    cancelSplitPreloadRef.current = false;
+    setIsPreloadingSplitPhotos(true);
+    setSplitPreloadProgress({ loaded: 0, total: splitPhotoCounts.total });
+
+    const result = await photoCache.preloadAll(timeline.events, splitPhotoQuality, {
+      concurrency: 6,
+      onProgress: (loaded, total) => {
+        setSplitPreloadProgress({ loaded, total });
+      },
+      shouldCancel: () => cancelSplitPreloadRef.current,
+    });
+
+    setIsPreloadingSplitPhotos(false);
+    if (!result.cancelled) {
+      dismissedPreloadKeysRef.current.add(`${timeline.events.length}:${splitPhotoQuality}`);
+      setIsSplitPreloadOpen(false);
+    }
+  };
+
+  const handleCancelSplitPreload = () => {
+    cancelSplitPreloadRef.current = true;
+    setIsPreloadingSplitPhotos(false);
+    dismissedPreloadKeysRef.current.add(`${timeline.events.length}:${splitPhotoQuality}`);
+    setIsSplitPreloadOpen(false);
+  };
+
+  const handleDismissSplitPreload = () => {
+    dismissedPreloadKeysRef.current.add(`${timeline.events.length}:${splitPhotoQuality}`);
+    setIsSplitPreloadOpen(false);
+  };
+
   const labelLanguageOptions: { key: MapLabelLanguage; label: string }[] = [
     { key: 'style', label: t.mapLangStyle },
     { key: 'en', label: t.mapLangEn },
@@ -2139,12 +2249,9 @@ export const Player: React.FC<PlayerProps> = ({
               {/* 1. Place & city labels */}
               <label className="flex items-center justify-between gap-2 text-xs text-slate-200 cursor-pointer select-none">
                 <span>{t.mapShowPlaceLabels}</span>
-                <input
-                  type="checkbox"
-                  checked={mapDisplaySettings.showPlaceLabels}
-                  onChange={(e) => updateMapDisplaySetting('showPlaceLabels', e.target.checked)}
-                  className="w-4 h-4 accent-emerald-500 rounded cursor-pointer shrink-0"
-                />
+                {renderCustomCheckbox(mapDisplaySettings.showPlaceLabels, (v) =>
+                  updateMapDisplaySetting('showPlaceLabels', v)
+                )}
               </label>
 
               {/* 2. Label language */}
@@ -2171,60 +2278,41 @@ export const Player: React.FC<PlayerProps> = ({
               {/* 3. Roads & railways */}
               <label className="flex items-center justify-between gap-2 text-xs text-slate-200 cursor-pointer select-none">
                 <span>{t.mapShowRoads}</span>
-                <input
-                  type="checkbox"
-                  checked={mapDisplaySettings.showRoads}
-                  onChange={(e) => updateMapDisplaySetting('showRoads', e.target.checked)}
-                  className="w-4 h-4 accent-emerald-500 rounded cursor-pointer shrink-0"
-                />
+                {renderCustomCheckbox(mapDisplaySettings.showRoads, (v) =>
+                  updateMapDisplaySetting('showRoads', v)
+                )}
               </label>
 
               {/* 4. Country & regional borders */}
               <label className="flex items-center justify-between gap-2 text-xs text-slate-200 cursor-pointer select-none">
                 <span>{t.mapShowBoundaries}</span>
-                <input
-                  type="checkbox"
-                  checked={mapDisplaySettings.showBoundaries}
-                  onChange={(e) => updateMapDisplaySetting('showBoundaries', e.target.checked)}
-                  className="w-4 h-4 accent-emerald-500 rounded cursor-pointer shrink-0"
-                />
+                {renderCustomCheckbox(mapDisplaySettings.showBoundaries, (v) =>
+                  updateMapDisplaySetting('showBoundaries', v)
+                )}
               </label>
 
               {/* 5. POIs & natural labels */}
               <label className="flex items-center justify-between gap-2 text-xs text-slate-200 cursor-pointer select-none">
                 <span>{t.mapShowPoiLabels}</span>
-                <input
-                  type="checkbox"
-                  checked={mapDisplaySettings.showPoiLabels}
-                  onChange={(e) => updateMapDisplaySetting('showPoiLabels', e.target.checked)}
-                  className="w-4 h-4 accent-emerald-500 rounded cursor-pointer shrink-0"
-                />
+                {renderCustomCheckbox(mapDisplaySettings.showPoiLabels, (v) =>
+                  updateMapDisplaySetting('showPoiLabels', v)
+                )}
               </label>
 
               {/* 6. 2D buildings & landuse */}
               <label className="flex items-center justify-between gap-2 text-xs text-slate-200 cursor-pointer select-none">
                 <span>{t.mapShow2dBuildingsAndLanduse}</span>
-                <input
-                  type="checkbox"
-                  checked={mapDisplaySettings.show2dBuildingsAndLanduse}
-                  onChange={(e) =>
-                    updateMapDisplaySetting('show2dBuildingsAndLanduse', e.target.checked)
-                  }
-                  className="w-4 h-4 accent-emerald-500 rounded cursor-pointer shrink-0"
-                />
+                {renderCustomCheckbox(mapDisplaySettings.show2dBuildingsAndLanduse, (v) =>
+                  updateMapDisplaySetting('show2dBuildingsAndLanduse', v)
+                )}
               </label>
 
               {/* 7. 3D buildings & camera pitch */}
               <label className="flex items-center justify-between gap-2 text-xs text-slate-200 cursor-pointer select-none">
                 <span>{t.mapEnable3dBuildingsAndPitch}</span>
-                <input
-                  type="checkbox"
-                  checked={mapDisplaySettings.enable3dBuildingsAndPitch}
-                  onChange={(e) =>
-                    updateMapDisplaySetting('enable3dBuildingsAndPitch', e.target.checked)
-                  }
-                  className="w-4 h-4 accent-emerald-500 rounded cursor-pointer shrink-0"
-                />
+                {renderCustomCheckbox(mapDisplaySettings.enable3dBuildingsAndPitch, (v) =>
+                  updateMapDisplaySetting('enable3dBuildingsAndPitch', v)
+                )}
               </label>
             </div>
           </div>
@@ -2244,6 +2332,7 @@ export const Player: React.FC<PlayerProps> = ({
     !isExportOpen &&
     !isDebugOpen &&
     !isCalendarOpen &&
+    !isSplitPreloadOpen &&
     inspectedEvent === null;
 
   return (
@@ -2666,8 +2755,8 @@ export const Player: React.FC<PlayerProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Split-screen layout switcher & photo options (R2) */}
+          <div className="flex items-center gap-2 flex-wrap ml-auto justify-end">
+            {/* Split-screen layout switcher & photo options (R2, Krok 13) */}
             <div
               role="group"
               aria-label={t.layoutModeLabel}
@@ -2675,7 +2764,7 @@ export const Player: React.FC<PlayerProps> = ({
             >
               <button
                 type="button"
-                onClick={() => setLayoutMode('overlay')}
+                onClick={() => handleLayoutModeChange('overlay')}
                 aria-pressed={layoutMode === 'overlay'}
                 title={t.layoutOverlay}
                 className={`h-full flex items-center gap-1 px-2 rounded-lg font-medium transition cursor-pointer ${
@@ -2689,7 +2778,7 @@ export const Player: React.FC<PlayerProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setLayoutMode('split')}
+                onClick={() => handleLayoutModeChange('split')}
                 aria-pressed={layoutMode === 'split'}
                 title={t.layoutSplit}
                 className={`h-full flex items-center gap-1 px-2 rounded-lg font-medium transition cursor-pointer ${
@@ -2707,33 +2796,58 @@ export const Player: React.FC<PlayerProps> = ({
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() =>
-                    setSplitPhotoScope((prev) =>
-                      prev === 'highlights' ? 'all' : 'highlights'
-                    )
-                  }
+                  onClick={handleToggleSplitPhotoScope}
                   title={t.splitPhotoScopeLabel}
-                  className="h-9 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-medium text-slate-200 transition cursor-pointer"
+                  className="h-9 flex items-center gap-1.5 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-medium text-slate-200 transition cursor-pointer"
                 >
-                  {splitPhotoScope === 'highlights'
-                    ? t.splitPhotoScopeHighlights
-                    : t.splitPhotoScopeAll}
+                  {splitPhotoScope === 'highlights' ? (
+                    <Star className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  ) : (
+                    <Images className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  )}
+                  <span>
+                    {splitPhotoScope === 'highlights'
+                      ? t.splitPhotoScopeHighlights
+                      : t.splitPhotoScopeAll}
+                  </span>
                 </button>
 
-                <select
-                  value={splitPhotoQuality}
-                  onChange={(e) =>
-                    setSplitPhotoQuality(e.target.value as SplitPhotoQuality)
-                  }
-                  aria-label={t.splitPhotoQualityLabel}
+                <div
+                  className="relative h-9 flex items-center rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 focus-within:border-emerald-500 transition"
                   title={t.splitPhotoQualityLabel}
-                  className="h-9 px-2 rounded-xl bg-slate-900 border border-slate-800 text-xs font-medium text-slate-200 focus:outline-none focus:border-emerald-500 cursor-pointer"
                 >
-                  <option value="small">{t.splitQualitySmall}</option>
-                  <option value="medium">{t.splitQualityMedium}</option>
-                  <option value="large">{t.splitQualityLarge}</option>
-                  <option value="original">{t.splitQualityOriginal}</option>
-                </select>
+                  <ImageIcon className="w-3.5 h-3.5 text-emerald-400 ml-2.5 shrink-0 pointer-events-none" />
+                  <select
+                    value={splitPhotoQuality}
+                    onChange={(e) =>
+                      setSplitPhotoQuality(e.target.value as SplitPhotoQuality)
+                    }
+                    aria-label={t.splitPhotoQualityLabel}
+                    className="appearance-none bg-transparent pl-1.5 pr-7 h-full text-xs font-medium text-slate-200 focus:outline-none cursor-pointer"
+                  >
+                    <option value="small" className="bg-slate-900 text-slate-100">{t.splitQualitySmall}</option>
+                    <option value="medium" className="bg-slate-900 text-slate-100">{t.splitQualityMedium}</option>
+                    <option value="large" className="bg-slate-900 text-slate-100">{t.splitQualityLarge}</option>
+                    <option value="original" className="bg-slate-900 text-slate-100">{t.splitQualityOriginal}</option>
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 pointer-events-none" />
+                </div>
+
+                {splitPhotoScope === 'all' && splitPhotoCounts.total > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsPlaying(false);
+                      setSplitPreloadProgress(null);
+                      setIsSplitPreloadOpen(true);
+                    }}
+                    title={t.splitPreloadTriggerTitle}
+                    aria-label={t.splitPreloadTriggerTitle}
+                    className="w-9 h-9 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-emerald-400 hover:text-emerald-300 flex items-center justify-center transition cursor-pointer shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             )}
 
@@ -2761,6 +2875,22 @@ export const Player: React.FC<PlayerProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Split-Screen All Photos Preload Dialog (Krok 13) */}
+      <SplitPreloadDialog
+        isOpen={isSplitPreloadOpen}
+        photoCount={splitPhotoCounts.total}
+        uncachedCount={splitPhotoCounts.uncached}
+        selectedQuality={splitPhotoQuality}
+        onSelectQuality={setSplitPhotoQuality}
+        isPreloading={isPreloadingSplitPhotos}
+        progress={splitPreloadProgress}
+        onPreloadAll={handleStartSplitPreload}
+        onStreamOnly={handleDismissSplitPreload}
+        onCancelPreload={handleCancelSplitPreload}
+        onClose={handleDismissSplitPreload}
+        locale={locale}
+      />
 
       {/* Export modal dialog */}
       <ExportDialog

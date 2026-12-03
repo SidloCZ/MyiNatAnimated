@@ -39,7 +39,7 @@ export function getActiveSplitPhotoEvent(
  * in-flight loading and sliding window prefetching.
  */
 export class PhotoCacheManager {
-  private readonly maxEntries: number;
+  private maxEntries: number;
   private readonly cache = new Map<string, HTMLImageElement>();
   private readonly inFlight = new Map<string, Promise<HTMLImageElement | null>>();
 
@@ -49,6 +49,18 @@ export class PhotoCacheManager {
       options.initialPhotos.forEach((img, obsId) => {
         this.set(obsId, img, 'medium');
       });
+    }
+  }
+
+  setMaxEntries(nextMax: number): void {
+    this.maxEntries = Math.max(1, Math.round(nextMax));
+    while (this.cache.size > this.maxEntries) {
+      const oldestKey = this.cache.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.cache.delete(oldestKey);
+      } else {
+        break;
+      }
     }
   }
 
@@ -149,6 +161,89 @@ export class PhotoCacheManager {
         void this.ensurePhotoLoaded(ev.id, url, quality);
       }
     }
+  }
+
+  /**
+   * Counts unique photo-bearing observation events and how many are not yet cached at `quality`.
+   */
+  countPhotoEvents(
+    events: ObsEvent[],
+    quality: SplitPhotoQuality = 'medium'
+  ): { total: number; uncached: number } {
+    const seenIds = new Set<number>();
+    let total = 0;
+    let uncached = 0;
+
+    for (const ev of events) {
+      if (seenIds.has(ev.id)) continue;
+      const url = getObservationPhotoUrl(ev.observation, quality);
+      if (!url) continue;
+      seenIds.add(ev.id);
+      total++;
+      if (!this.has(ev.id, quality)) {
+        uncached++;
+      }
+    }
+
+    return { total, uncached };
+  }
+
+  /**
+   * Preloads all unique photo-bearing events in `events` at `quality` with bounded concurrency.
+   */
+  async preloadAll(
+    events: ObsEvent[],
+    quality: SplitPhotoQuality = 'medium',
+    options?: {
+      concurrency?: number;
+      onProgress?: (loaded: number, total: number) => void;
+      shouldCancel?: () => boolean;
+    }
+  ): Promise<{ loaded: number; total: number; cancelled: boolean }> {
+    const seenIds = new Set<number>();
+    const targets: { id: number; url: string }[] = [];
+
+    for (const ev of events) {
+      if (seenIds.has(ev.id)) continue;
+      const url = getObservationPhotoUrl(ev.observation, quality);
+      if (!url) continue;
+      seenIds.add(ev.id);
+      targets.push({ id: ev.id, url });
+    }
+
+    const total = targets.length;
+    if (total === 0) {
+      options?.onProgress?.(0, 0);
+      return { loaded: 0, total: 0, cancelled: false };
+    }
+
+    // Expand LRU capacity so preloaded photos are not evicted mid-batch
+    this.setMaxEntries(Math.max(this.maxEntries, total + 20));
+
+    let loaded = 0;
+    let nextIdx = 0;
+    let cancelled = false;
+    const concurrency = Math.max(1, Math.min(options?.concurrency ?? 6, total));
+
+    options?.onProgress?.(0, total);
+
+    const worker = async () => {
+      while (nextIdx < total) {
+        if (options?.shouldCancel?.()) {
+          cancelled = true;
+          return;
+        }
+        const idx = nextIdx++;
+        const item = targets[idx];
+        await this.ensurePhotoLoaded(item.id, item.url, quality);
+        loaded++;
+        options?.onProgress?.(loaded, total);
+      }
+    };
+
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+
+    return { loaded, total, cancelled };
   }
 
   clear(): void {
