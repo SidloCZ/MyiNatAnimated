@@ -33,12 +33,12 @@ Postřehy a náměty zaznamenané během práce na projektu. Nejde o závazný p
   - **Kontext:** Pole `label` v `MAP_STYLES` se v UI nepoužívalo (výběr čerpá z `t.styleDark` apod.).
   - **Řešení:** Nepoužívané pole `label` bylo z `MAP_STYLES` odstraněno (alias `osm` zůstal zachován).
 
-- [ ] **Dvojité vyvolání výběru data a UTC posun pro „Dnes“ v `DateRangeCalendar`**
-  - **Kde:** `src/components/DateRangeCalendar.tsx` (`handleGlobalMouseUp`, `handleDayClick`, `todayIso`, `setToday`)
-  - **Kontext:** Jedno kliknutí na den spustí jak globální `mouseup` (který při prvním výběru přepne `activeField` z `from` na `to`), tak následný `onClick`, čímž se stejné datum zapíše do obou polí. Zjišťování dnešního data přes `toISOString().slice(0, 10)` navíc používá UTC místo lokálního času.
-  - **Návrh řešení:** Zamezit duplicitnímu volání `onSelectDate` při kliknutí (řešit výběr jediným handlerem, případně oddělit kliknutí od tahu myší) a formátovat dnešní datum z lokálního `new Date()` (`getFullYear`, `getMonth`, `getDate`).
+- [x] **Dvojité vyvolání výběru data a UTC posun pro „Dnes“ v `DateRangeCalendar`**
+  - **Kde:** `src/components/DateRangeCalendar.tsx` (`handleGlobalMouseUp`, `handleDayClick`, `getLocalTodayIso`, `setToday`)
+  - **Kontext:** Jedno kliknutí na den původně spouštělo globální `mouseup` i následný `onClick`, a zjišťování dnešního data přes `toISOString().slice(0, 10)` používalo UTC místo lokálního času.
+  - **Řešení:** Kliknutí po `mouseup` bylo ošetřeno přes `suppressNextClickRef` a dnešní datum se nově formátuje lokálně pomocí `getLocalTodayIso()` (`getFullYear`, `getMonth`, `getDate`).
 
-- [ ] **Nechronologické pořadí zvukových podnětů (`soundCues`) při vyšším tempu**
-  - **Kde:** `src/engine/timelineBuilder.ts` (kolem řádků 222–328)
-  - **Kontext:** Zpožděné podněty (`star` s `+0.12 s`, `bubble` s `+0.18 s`) i středové `whoosh` se vkládají do pole `soundCues` v pořadí pozorování bez závěrečného seřazení podle `t`. Při rychlém vkládání bodů se tak může zpožděný tón dostat před čas následujícího `pop` a v sekvenčním přehrávači (`Player.tsx`) se přehrát opožděně nebo přeskočit.
-  - **Návrh řešení:** Před vrácením objektu `TimelineData` pole `soundCues` seřadit vzestupně podle `a.t - b.t`.
+- [x] **Nechronologické pořadí zvukových podnětů (`soundCues`) při vyšším tempu**
+  - **Kde:** `src/engine/timelineBuilder.ts` (před `return` v `buildTimeline`)
+  - **Kontext:** Zpožděné podněty (`star` s `+0.12 s`, `bubble` s `+0.18 s`) i středové `whoosh` se vkládaly do pole `soundCues` v pořadí pozorování bez závěrečného seřazení podle `t`. Při rychlém vkládání bodů se tak zpožděný tón mohl dostat před následující `pop`.
+  - **Řešení:** Pole `soundCues` se před vrácením objektu `TimelineData` seřadí vzestupně podle `a.t - b.t`.

@@ -55,6 +55,13 @@ function formatIso(year: number, month: number, day: number): string {
   return `${year}-${pad(month + 1)}-${pad(day)}`;
 }
 
+/**
+ * Formats a Date in local time as YYYY-MM-DD (avoiding UTC day-shift near midnight).
+ */
+export function getLocalTodayIso(now: Date = new Date()): string {
+  return formatIso(now.getFullYear(), now.getMonth(), now.getDate());
+}
+
 export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
   dateFrom,
   dateTo,
@@ -190,7 +197,7 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
       isToday: boolean;
     }[] = [];
 
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = getLocalTodayIso();
     const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
     const firstDayOfWeek = (new Date(viewYear, viewMonth, 1).getDay() + 6) % 7;
 
@@ -274,7 +281,7 @@ export const DateRangeCalendar: React.FC<DateRangeCalendarProps> = ({
     }
   };
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = getLocalTodayIso();
   const isTodayDisabled = !isDateWithinBounds(todayIso, minDate, maxDate);
 
   const setToday = () => {

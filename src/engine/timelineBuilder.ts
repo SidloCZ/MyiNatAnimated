@@ -422,6 +422,8 @@ export function buildTimeline(
     sequenceType,
   });
 
+  soundCues.sort((a, b) => a.t - b.t);
+
   return {
     duration: finalDuration,
     realStartDate,

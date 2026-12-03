@@ -199,5 +199,20 @@ describe('timelineBuilder', () => {
     expect(popCue?.soundTaxonKey).toBe('aves');
     expect(hlCue?.soundTaxonKey).toBe('hymenoptera');
   });
+
+  it('keeps soundCues sorted chronologically even when star/bubble cues are delayed at fast point rates', () => {
+    const list: InatObservation[] = Array.from({ length: 8 }, (_, idx) => ({
+      ...createMockObs(idx + 1, `2024-05-0${idx + 1}`, `2024-05-0${idx + 1}`),
+      geojson: { type: 'Point', coordinates: [14.4 + idx * 0.0002, 50.08] as [number, number] },
+      faves_count: idx % 2 === 0 ? 3 : 0,
+      comments_count: idx % 2 === 0 ? 2 : 0,
+    }));
+
+    const tl = buildTimeline(list, { pointsPerSecond: 10 });
+    expect(tl.soundCues.length).toBeGreaterThan(4);
+    for (let i = 1; i < tl.soundCues.length; i++) {
+      expect(tl.soundCues[i].t).toBeGreaterThanOrEqual(tl.soundCues[i - 1].t);
+    }
+  });
 });
 

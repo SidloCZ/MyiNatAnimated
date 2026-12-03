@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   DateRangeCalendar,
+  getLocalTodayIso,
   isDateWithinBounds,
   resolveSingleClickRange,
 } from './DateRangeCalendar';
@@ -102,5 +103,10 @@ describe('DateRangeCalendar', () => {
     expect(html).toContain('Dnes');
     expect(html).toContain('Hotovo');
     expect(EMOJI_REGEX.test(html)).toBe(false);
+  });
+
+  it('formats local today date without UTC day shift near midnight', () => {
+    const localAfterMidnight = new Date(2026, 5, 1, 0, 30, 0);
+    expect(getLocalTodayIso(localAfterMidnight)).toBe('2026-06-01');
   });
 });
