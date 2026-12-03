@@ -1,5 +1,5 @@
 import React from 'react';
-import { Download, Images, Loader2, Play, X } from 'lucide-react';
+import { ImageDown, Images, Loader2, Play, X } from 'lucide-react';
 import { SplitPhotoQuality } from '../types/export';
 import { Language, translations } from '../i18n/translations';
 
@@ -148,7 +148,7 @@ export const SplitPreloadDialog: React.FC<SplitPreloadDialogProps> = ({
               onClick={onPreloadAll}
               className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
             >
-              <Download className="w-4 h-4 shrink-0" />
+              <ImageDown className="w-4 h-4 shrink-0" />
               <span>{t.splitPreloadAllBtn}</span>
             </button>
 

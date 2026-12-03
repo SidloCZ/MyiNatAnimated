@@ -1,6 +1,6 @@
 # Plán dalšího vývoje – MyiNatAnimated
 
-Implementace probíhá postupně krok za krokem s průběžnou kontrolou a potvrzením po každém kroku. Níže jsou uvedeny dokončené kroky vývoje (kroky 1, 1.5, 2 a 2.5 byly dokončeny dříve, kroky 2.75–12 jsou nyní splněny).
+Implementace probíhá postupně krok za krokem s průběžnou kontrolou a potvrzením po každém kroku. Níže jsou uvedeny dokončené kroky vývoje (kroky 1, 1.5, 2 a 2.5 byly dokončeny dříve, kroky 2.75–14 jsou nyní splněny).
 
 ## Krok 2.75 – Doladění ovládání přehrávače, překryvu oken a kalibrace Auto presetu
 
@@ -69,7 +69,7 @@ Implementace probíhá postupně krok za krokem s průběžnou kontrolou a pot
 - [x] bruuuh, zase je tam to, co jsme už opravovali, při rychlém přeletu lokalitami tam je místo rychlejšího odzoomování, moc pomalý odzoom, ale rychlý let. což potom dělá to, že se musí načítat moc tiles, místo toho, aby se načetlo méně tyles při odzoomování. Proporcionálně se to má dít. Když je to let na velké vzdálenosti, ale i tak když je to let na malou vzdálenost, ale je to zrovna při sekvenci, takže ten pohyb je stejně dlouhý a rychlý, jako při tom přeletu na velkou vzdálenost. 
 
 ## krok 13 opravy a další
-- [ ] je potřeba znovu vytvořit hero fotku, místo generického tečkování byc reálně využil screenshot co ti dodám nebo spustil simulaci a vytvořil to staticky, bez použití genAI na fotku, ale jako statickou stránku nebo pdf, plus tam chybí logo aplikace (které je v svg), je tam jen nějaká sračka
+- [x] je potřeba znovu vytvořit hero fotku, místo generického tečkování byc reálně využil screenshot co ti dodám nebo spustil simulaci a vytvořil to staticky, bez použití genAI na fotku, ale jako statickou stránku nebo pdf, plus tam chybí logo aplikace (které je v svg), je tam jen nějaká sračka
 - [x] musíme přidat možnost preloadingu fotek když si uživatel zapne split screen mód a zapne zobrazení všech fotek, ať se mu zobrazí otázka, jestli chce pre-load všechny fotky a v jaké kvalitě, nebo nějak ošetřit, aby se fotky stíhaly načítat. 
 - [x] u přepínadla all observations/highlights only a u vybírání kvlaity fotek mi chybí svg ikonka
 - [x] opravit tlačítka checkboxy co jsou v map display (nebo jinde) aby nebyly generické, ale aby měly custom styl ve stylu zbytku aplikace (možná je to jen problém meho opera prohlizece)
@@ -79,4 +79,5 @@ Implementace probíhá postupně krok za krokem s průběžnou kontrolou a pot
 
 
 ## 14
-- [] STATUS_BREAKPOINT při export videa
+- [x] STATUS_BREAKPOINT při export videa
+- [x] změnit svg ikonu pro preload photos tlačítko.

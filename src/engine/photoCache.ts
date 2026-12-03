@@ -35,6 +35,23 @@ export function getActiveSplitPhotoEvent(
 }
 
 /**
+ * Quality-aware safe LRU capacity cap so decoded high-resolution photos do not exhaust
+ * Chromium/Opera renderer bitmap memory during split-screen preloading or long exports.
+ */
+export function getSafeMaxEntriesForQuality(quality: SplitPhotoQuality = 'medium'): number {
+  switch (quality) {
+    case 'original':
+      return 40;
+    case 'large':
+      return 100;
+    case 'medium':
+      return 450;
+    case 'small':
+      return 800;
+  }
+}
+
+/**
  * Bounded LRU photo cache keyed by `${obsId}:${quality}` with deduplicated
  * in-flight loading and sliding window prefetching.
  */
@@ -217,8 +234,10 @@ export class PhotoCacheManager {
       return { loaded: 0, total: 0, cancelled: false };
     }
 
-    // Expand LRU capacity so preloaded photos are not evicted mid-batch
-    this.setMaxEntries(Math.max(this.maxEntries, total + 20));
+    // Expand LRU capacity up to the safe quality cap so preloaded photos fit cleanly in renderer RAM
+    const safeCap = getSafeMaxEntriesForQuality(quality);
+    const desiredCap = Math.min(safeCap, Math.max(this.maxEntries, total + 20));
+    this.setMaxEntries(desiredCap);
 
     let loaded = 0;
     let nextIdx = 0;

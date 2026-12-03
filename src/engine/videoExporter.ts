@@ -7,6 +7,52 @@ export interface VideoRenderFrameCallback {
   (timeSec: number, targetCanvas: HTMLCanvasElement): Promise<void>;
 }
 
+export interface QueuedEncoderLike {
+  readonly encodeQueueSize: number;
+  readonly state?: string;
+  addEventListener?: (type: 'dequeue', listener: () => void) => void;
+  removeEventListener?: (type: 'dequeue', listener: () => void) => void;
+}
+
+/**
+ * Waits until a WebCodecs VideoEncoder / AudioEncoder queue drains below `maxQueueSize`
+ * so native frame/sample memory stays strictly bounded during long exports.
+ */
+export function waitForEncoderQueue(
+  encoder: QueuedEncoderLike,
+  maxQueueSize: number,
+  timeoutMs = 5000
+): Promise<void> {
+  if (encoder.encodeQueueSize < maxQueueSize || encoder.state === 'closed') {
+    return Promise.resolve();
+  }
+
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      encoder.removeEventListener?.('dequeue', onDequeue);
+      if (pollTimer !== null) clearInterval(pollTimer);
+      if (deadlineTimer !== null) clearTimeout(deadlineTimer);
+      resolve();
+    };
+
+    const onDequeue = () => {
+      if (encoder.encodeQueueSize < maxQueueSize || encoder.state === 'closed') {
+        finish();
+      }
+    };
+
+    encoder.addEventListener?.('dequeue', onDequeue);
+    pollTimer = setInterval(onDequeue, 40);
+    deadlineTimer = setTimeout(finish, timeoutMs);
+  });
+}
+
 export async function exportToMp4(
   durationSeconds: number,
   soundCues: SoundCue[],
@@ -120,8 +166,8 @@ async function exportWithWebCodecs(
     fastStart: 'in-memory',
   });
 
-  // 1. Audio Encoding (if supported and cues exist)
-  if (canEncodeAudio && soundCues.length > 0) {
+  // 1. Audio Encoding in bounded 30 s segments (avoids huge OfflineAudioContexts & queue overflow)
+  if (canEncodeAudio && soundCues.length > 0 && outputDuration > 0) {
     onProgress?.({
       currentFrame: 0,
       totalFrames,
@@ -129,17 +175,19 @@ async function exportWithWebCodecs(
       phase: 'encoding',
     });
 
+    const AUDIO_SEGMENT_SEC = 30;
+    let audioEncoder: AudioEncoder | null = null;
+
     try {
       const scaledCues = soundCues.map((c) => ({
         ...c,
         t: c.t / speed,
       }));
-      const audioBuffer = await SoundEngine.renderOfflineAudio(scaledCues, outputDuration, soundSet);
-      const sampleRate = audioBuffer.sampleRate;
-      const numChannels = audioBuffer.numberOfChannels;
+      const sampleRate = 44100;
+      const numChannels = 2;
 
       let audioEncoderError: Error | null = null;
-      const audioEncoder = new AudioEncoder({
+      audioEncoder = new AudioEncoder({
         output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
         error: (e) => {
           audioEncoderError = e instanceof Error ? e : new Error(String(e));
@@ -155,41 +203,73 @@ async function exportWithWebCodecs(
       });
 
       const samplesPerChunk = 1024;
-      const totalSamples = audioBuffer.length;
-      for (let offset = 0; offset < totalSamples; offset += samplesPerChunk) {
+      let globalSampleOffset = 0;
+      let chunkYieldCounter = 0;
+
+      for (let segStart = 0; segStart < outputDuration; segStart += AUDIO_SEGMENT_SEC) {
         if (audioEncoderError) break;
+        const segDur = Math.min(AUDIO_SEGMENT_SEC, outputDuration - segStart);
+        const audioBuffer = await SoundEngine.renderOfflineAudioSegment(
+          scaledCues,
+          segStart,
+          segDur,
+          soundSet
+        );
+        const totalSamples = audioBuffer.length;
 
-        const chunkLength = Math.min(samplesPerChunk, totalSamples - offset);
-        const planarData = new Float32Array(chunkLength * numChannels);
+        for (let offset = 0; offset < totalSamples; offset += samplesPerChunk) {
+          if (audioEncoderError) break;
 
-        for (let ch = 0; ch < numChannels; ch++) {
-          const channelData = audioBuffer.getChannelData(ch);
-          planarData.set(channelData.subarray(offset, offset + chunkLength), ch * chunkLength);
+          await waitForEncoderQueue(audioEncoder, 32);
+
+          const chunkLength = Math.min(samplesPerChunk, totalSamples - offset);
+          const planarData = new Float32Array(chunkLength * numChannels);
+
+          for (let ch = 0; ch < numChannels; ch++) {
+            const channelData = audioBuffer.getChannelData(ch);
+            planarData.set(channelData.subarray(offset, offset + chunkLength), ch * chunkLength);
+          }
+
+          const audioData = new AudioData({
+            format: 'f32-planar',
+            sampleRate,
+            numberOfFrames: chunkLength,
+            numberOfChannels: numChannels,
+            timestamp: Math.round((globalSampleOffset / sampleRate) * 1_000_000),
+            data: planarData,
+          });
+
+          try {
+            audioEncoder.encode(audioData);
+          } finally {
+            audioData.close();
+          }
+
+          globalSampleOffset += chunkLength;
+          chunkYieldCounter++;
+          if (chunkYieldCounter % 64 === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          }
         }
-
-        const audioData = new AudioData({
-          format: 'f32-planar',
-          sampleRate,
-          numberOfFrames: chunkLength,
-          numberOfChannels: numChannels,
-          timestamp: Math.round((offset / sampleRate) * 1_000_000),
-          data: planarData,
-        });
-
-        audioEncoder.encode(audioData);
-        audioData.close();
       }
 
       if (!audioEncoderError) {
         await audioEncoder.flush();
       }
-      audioEncoder.close();
     } catch (audioErr) {
       console.warn('The audio track could not be encoded, continuing without sound:', audioErr);
+    } finally {
+      if (audioEncoder && audioEncoder.state !== 'closed') {
+        try {
+          audioEncoder.close();
+        } catch {
+          // Ignore close errors
+        }
+      }
     }
   }
 
-  // 2. Video Encoding
+  // 2. Video Encoding with queue backpressure & guaranteed native resource cleanup
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -199,52 +279,70 @@ async function exportWithWebCodecs(
     output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
     error: (e) => {
       videoError = e instanceof Error ? e : new Error(String(e));
-      console.error('Chyba VideoEncoder:', e);
+      console.error('VideoEncoder error:', e);
     },
   });
 
-  videoEncoder.configure({
-    codec: videoCodec,
-    width,
-    height,
-    bitrate: 6_000_000,
-    framerate: fps,
-  });
-
-  for (let f = 0; f < totalFrames; f++) {
-    if (videoError) throw videoError;
-
-    const outputTime = f / fps;
-    const timelineTime = Math.min(durationSeconds, outputTime * speed);
-    await renderFrame(timelineTime, canvas);
-
-    const timestampUs = Math.round(outputTime * 1_000_000);
-    const videoFrame = new VideoFrame(canvas, {
-      timestamp: timestampUs,
-      duration: Math.round((1 / fps) * 1_000_000),
+  try {
+    videoEncoder.configure({
+      codec: videoCodec,
+      width,
+      height,
+      bitrate: 6_000_000,
+      framerate: fps,
     });
 
-    const isKeyframe = f % (fps * 2) === 0;
-    videoEncoder.encode(videoFrame, { keyFrame: isKeyframe });
-    videoFrame.close();
+    for (let f = 0; f < totalFrames; f++) {
+      if (videoError) throw videoError;
 
-    if (onProgress) {
-      onProgress({
-        currentFrame: f + 1,
-        totalFrames,
-        percentage: Math.round(5 + ((f + 1) / totalFrames) * 90),
-        phase: 'rendering',
+      // Prevent unbounded native VideoFrame buildup inside GPU/encoder queue
+      await waitForEncoderQueue(videoEncoder, 6);
+      if (videoError) throw videoError;
+
+      const outputTime = f / fps;
+      const timelineTime = Math.min(durationSeconds, outputTime * speed);
+      await renderFrame(timelineTime, canvas);
+
+      const timestampUs = Math.round(outputTime * 1_000_000);
+      const videoFrame = new VideoFrame(canvas, {
+        timestamp: timestampUs,
+        duration: Math.round((1 / fps) * 1_000_000),
       });
+
+      const isKeyframe = f % (fps * 2) === 0;
+      try {
+        videoEncoder.encode(videoFrame, { keyFrame: isKeyframe });
+      } finally {
+        videoFrame.close();
+      }
+
+      if (onProgress) {
+        onProgress({
+          currentFrame: f + 1,
+          totalFrames,
+          percentage: Math.round(5 + ((f + 1) / totalFrames) * 90),
+          phase: 'rendering',
+        });
+      }
+
+      // Yield to event loop to keep UI and progress bar responsive
+      await new Promise((resolve) => setTimeout(resolve, 0));
     }
 
-    // Yield to event loop to keep UI and progress bar responsive
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (videoError) throw videoError;
+
+    await videoEncoder.flush();
+  } finally {
+    if (videoEncoder.state !== 'closed') {
+      try {
+        videoEncoder.close();
+      } catch {
+        // Ignore close errors
+      }
+    }
+    canvas.width = 0;
+    canvas.height = 0;
   }
-
-  if (videoError) throw videoError;
-
-  await videoEncoder.flush();
-  videoEncoder.close();
 
   // 3. Finalize MP4
   onProgress?.({
@@ -324,29 +422,33 @@ async function exportWithMediaRecorder(
   const totalFrames = Math.max(1, Math.ceil(outputDuration * fps));
   recorder.start();
 
-  for (let f = 0; f < totalFrames; f++) {
-    const outputTime = f / fps;
-    const timelineTime = Math.min(durationSeconds, outputTime * speed);
-    await renderFrame(timelineTime, canvas);
-    await new Promise((r) => setTimeout(r, 1000 / fps));
+  try {
+    for (let f = 0; f < totalFrames; f++) {
+      const outputTime = f / fps;
+      const timelineTime = Math.min(durationSeconds, outputTime * speed);
+      await renderFrame(timelineTime, canvas);
+      await new Promise((r) => setTimeout(r, 1000 / fps));
 
-    if (onProgress) {
-      onProgress({
-        currentFrame: f + 1,
-        totalFrames,
-        percentage: Math.round(((f + 1) / totalFrames) * 100),
-        phase: 'rendering',
-      });
+      if (onProgress) {
+        onProgress({
+          currentFrame: f + 1,
+          totalFrames,
+          percentage: Math.round(((f + 1) / totalFrames) * 100),
+          phase: 'rendering',
+        });
+      }
     }
-  }
 
-  recorder.stop();
-  await new Promise<void>((resolve) => {
-    recorder.onstop = () => resolve();
-  });
-
-  if (audioCtx) {
-    audioCtx.close().catch(() => {});
+    recorder.stop();
+    await new Promise<void>((resolve) => {
+      recorder.onstop = () => resolve();
+    });
+  } finally {
+    if (audioCtx) {
+      audioCtx.close().catch(() => {});
+    }
+    canvas.width = 0;
+    canvas.height = 0;
   }
 
   return new Blob(chunks, { type: mimeType });

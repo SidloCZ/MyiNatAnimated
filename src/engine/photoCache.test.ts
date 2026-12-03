@@ -1,5 +1,9 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { PhotoCacheManager, getActiveSplitPhotoEvent } from './photoCache';
+import {
+  PhotoCacheManager,
+  getActiveSplitPhotoEvent,
+  getSafeMaxEntriesForQuality,
+} from './photoCache';
 import { ObsEvent } from '../types/timeline';
 
 function makeEvent(id: number, t: number, isHighlight: boolean, photoUrl?: string): ObsEvent {
@@ -194,6 +198,10 @@ describe('photoCache', () => {
       });
       expect(cancelRes.cancelled).toBe(true);
       expect(cancelRes.loaded).toBeLessThan(3);
+
+      expect(getSafeMaxEntriesForQuality('original')).toBeLessThan(getSafeMaxEntriesForQuality('large'));
+      expect(getSafeMaxEntriesForQuality('large')).toBeLessThan(getSafeMaxEntriesForQuality('medium'));
+      expect(getSafeMaxEntriesForQuality('medium')).toBeLessThan(getSafeMaxEntriesForQuality('small'));
     } finally {
       globalThis.Image = originalImage;
     }

@@ -21,6 +21,7 @@ import {
   Star,
   Images,
   Image as ImageIcon,
+  ImageDown,
 } from 'lucide-react';
 import { InatObservation } from '../types/inat';
 import {
@@ -633,6 +634,7 @@ export const Player: React.FC<PlayerProps> = ({
   } | null>(null);
   const cancelSplitPreloadRef = useRef(false);
   const dismissedPreloadKeysRef = useRef<Set<string>>(new Set());
+  const isExportingRef = useRef(false);
 
   // Export modal state
   const [isExportOpen, setIsExportOpen] = useState(false);
@@ -817,7 +819,7 @@ export const Player: React.FC<PlayerProps> = ({
       bearing: initialKeyframe.bearing,
       interactive: true,
       attributionControl: false,
-      maxTileCacheSize: 4500,
+      maxTileCacheSize: 300,
       renderWorldCopies: false,
       preserveDrawingBuffer: true,
     });
@@ -992,10 +994,10 @@ export const Player: React.FC<PlayerProps> = ({
         }
       }
 
-      // Render frame
+      // Render frame (pause live rAF WebGL work while offline export is rendering)
       const map = mapRef.current;
       const canvas = canvasRef.current;
-      if (map && canvas) {
+      if (map && canvas && !isExportingRef.current) {
         if (isPlayingRef.current) {
           const cam = interpolateCamera(activeTl.cameraKeyframes, currentTimeRef.current);
           map.jumpTo({
@@ -1683,6 +1685,7 @@ export const Player: React.FC<PlayerProps> = ({
         : timelineRef.current;
 
     activeExportTimelineRef.current = exportTimeline;
+    isExportingRef.current = true;
 
     try {
       let blob: Blob;
@@ -1750,6 +1753,8 @@ export const Player: React.FC<PlayerProps> = ({
         phase: 'error',
         errorMessage: err instanceof Error ? err.message : t.unknownExportError,
       });
+    } finally {
+      isExportingRef.current = false;
     }
   };
 
@@ -2845,7 +2850,7 @@ export const Player: React.FC<PlayerProps> = ({
                     aria-label={t.splitPreloadTriggerTitle}
                     className="w-9 h-9 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-emerald-400 hover:text-emerald-300 flex items-center justify-center transition cursor-pointer shrink-0"
                   >
-                    <Download className="w-3.5 h-3.5" />
+                    <ImageDown className="w-3.5 h-3.5" />
                   </button>
                 )}
               </div>

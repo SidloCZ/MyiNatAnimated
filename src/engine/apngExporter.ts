@@ -197,50 +197,55 @@ export async function exportToApng(
 
   const framesPngBytes: Uint8Array[] = [];
 
-  for (let f = 0; f < totalFrames; f++) {
-    const outputTime = f / fps;
-    const timelineTime = Math.min(durationSeconds, outputTime * effectiveSpeed);
-    await renderFrame(timelineTime, canvas);
+  try {
+    for (let f = 0; f < totalFrames; f++) {
+      const outputTime = f / fps;
+      const timelineTime = Math.min(durationSeconds, outputTime * effectiveSpeed);
+      await renderFrame(timelineTime, canvas);
 
-    const frameBlob = await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob((b) => resolve(b), 'image/png');
-    });
+      const frameBlob = await new Promise<Blob | null>((resolve) => {
+        canvas.toBlob((b) => resolve(b), 'image/png');
+      });
 
-    if (!frameBlob) {
-      throw new Error(`Failed to generate PNG for frame ${f}`);
+      if (!frameBlob) {
+        throw new Error(`Failed to generate PNG for frame ${f}`);
+      }
+
+      const arrayBuffer = await frameBlob.arrayBuffer();
+      framesPngBytes.push(new Uint8Array(arrayBuffer));
+
+      if (onProgress) {
+        onProgress({
+          currentFrame: f + 1,
+          totalFrames,
+          percentage: Math.round(((f + 1) / totalFrames) * 95),
+          phase: 'rendering',
+        });
+      }
+
+      // Yield to event loop to keep UI and progress bar responsive
+      await new Promise((resolve) => setTimeout(resolve, 0));
     }
-
-    const arrayBuffer = await frameBlob.arrayBuffer();
-    framesPngBytes.push(new Uint8Array(arrayBuffer));
 
     if (onProgress) {
       onProgress({
-        currentFrame: f + 1,
+        currentFrame: totalFrames,
         totalFrames,
-        percentage: Math.round(((f + 1) / totalFrames) * 95),
-        phase: 'rendering',
+        percentage: 98,
+        phase: 'encoding',
       });
     }
 
-    // Yield to event loop to keep UI and progress bar responsive
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
-
-  if (onProgress) {
-    onProgress({
-      currentFrame: totalFrames,
-      totalFrames,
-      percentage: 98,
-      phase: 'encoding',
+    const apngBytes = assembleApng({
+      width,
+      height,
+      fps,
+      framesPngBytes,
     });
+
+    return new Blob([apngBytes as unknown as BlobPart], { type: 'image/png' });
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
   }
-
-  const apngBytes = assembleApng({
-    width,
-    height,
-    fps,
-    framesPngBytes,
-  });
-
-  return new Blob([apngBytes as unknown as BlobPart], { type: 'image/png' });
 }

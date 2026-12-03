@@ -186,4 +186,27 @@ describe('SoundEngine sound sets', () => {
     );
     expect(mammalMock.createdOscillators[0].frequencies[0]).toBeLessThanOrEqual(330);
   });
+
+  it('reuses cached white-noise AudioBuffer across multiple whoosh cues on the same context', () => {
+    const mock = createMockAudioContext();
+    let bufferAllocCount = 0;
+    const origCreateBuffer = mock.ctx.createBuffer;
+    mock.ctx.createBuffer = ((ch: number, len: number, sr: number) => {
+      bufferAllocCount++;
+      return origCreateBuffer(ch, len, sr);
+    }) as typeof mock.ctx.createBuffer;
+
+    for (let i = 0; i < 5; i++) {
+      SoundEngine.renderCueIntoContext(
+        mock.ctx,
+        mock.destination,
+        { t: i * 1.0, type: 'whoosh', gain: 0.2 },
+        i * 1.0,
+        'classic'
+      );
+    }
+
+    expect(mock.bufferSources).toHaveLength(5);
+    expect(bufferAllocCount).toBe(1);
+  });
 });

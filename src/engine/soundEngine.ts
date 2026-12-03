@@ -200,6 +200,22 @@ export class SoundEngine {
     }
   }
 
+  private static noiseBufferCache = new WeakMap<BaseAudioContext, AudioBuffer>();
+
+  private static getOrCreateNoiseBuffer(ctx: BaseAudioContext): AudioBuffer {
+    const cached = SoundEngine.noiseBufferCache.get(ctx);
+    if (cached) return cached;
+
+    const bufferSize = Math.max(1, Math.floor(ctx.sampleRate * 0.6));
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    SoundEngine.noiseBufferCache.set(ctx, buffer);
+    return buffer;
+  }
+
   private static renderWhoosh(
     ctx: BaseAudioContext,
     destination: AudioNode,
@@ -210,12 +226,7 @@ export class SoundEngine {
     freqPeak = 1200,
     freqEnd = 300
   ) {
-    const bufferSize = Math.max(1, Math.floor(ctx.sampleRate * 0.6));
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = Math.random() * 2 - 1;
-    }
+    const buffer = SoundEngine.getOrCreateNoiseBuffer(ctx);
 
     const noise = ctx.createBufferSource();
     noise.buffer = buffer;
@@ -637,6 +648,59 @@ export class SoundEngine {
     } else if (cue.type === 'whoosh') {
       SoundEngine.renderWhoosh(ctx, destination, startTime, gainAmount);
     }
+  }
+
+  /**
+   * Renders a bounded time window `[segmentStartSec, segmentStartSec + segmentDurationSec]`
+   * with up to 1.0 s lookback tail so multi-minute MP4 exports never allocate huge OfflineAudioContexts.
+   */
+  static async renderOfflineAudioSegment(
+    cues: SoundCue[],
+    segmentStartSec: number,
+    segmentDurationSec: number,
+    soundSet: SoundSetKey = 'classic'
+  ): Promise<AudioBuffer> {
+    const sampleRate = 44100;
+    const lookbackSec = Math.min(Math.max(0, segmentStartSec), 1.0);
+    const renderStart = segmentStartSec - lookbackSec;
+    const renderEnd = segmentStartSec + segmentDurationSec;
+    const renderFrames = Math.max(1, Math.ceil((renderEnd - renderStart) * sampleRate));
+    const offlineCtx = new OfflineAudioContext(2, renderFrames, sampleRate);
+
+    for (const cue of cues) {
+      if (cue.t >= renderStart - 0.1 && cue.t < renderEnd) {
+        const localT = cue.t - renderStart;
+        if (localT >= 0) {
+          SoundEngine.renderCueIntoContext(
+            offlineCtx,
+            offlineCtx.destination,
+            cue,
+            localT,
+            soundSet
+          );
+        }
+      }
+    }
+
+    const rendered = await offlineCtx.startRendering();
+    if (lookbackSec <= 0) {
+      return rendered;
+    }
+
+    const lookbackFrames = Math.round(lookbackSec * sampleRate);
+    const outputFrames = Math.max(1, Math.ceil(segmentDurationSec * sampleRate));
+    const sliced = offlineCtx.createBuffer(2, outputFrames, sampleRate);
+
+    for (let ch = 0; ch < 2; ch++) {
+      const src = rendered.getChannelData(ch);
+      const dst = sliced.getChannelData(ch);
+      const avail = Math.max(0, Math.min(outputFrames, src.length - lookbackFrames));
+      if (avail > 0) {
+        dst.set(src.subarray(lookbackFrames, lookbackFrames + avail), 0);
+      }
+    }
+
+    return sliced;
   }
 
   /**
