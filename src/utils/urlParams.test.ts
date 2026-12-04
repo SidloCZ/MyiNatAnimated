@@ -136,4 +136,47 @@ describe('urlParams', () => {
     });
     expect(shareWithoutFilter).toBe('https://sidlocz.github.io/MyiNatAnimated/?sequence=observed');
   });
+
+  it('round-trips spatial bounds, radius, boolean flags, and extraParams via buildAppSearchParams, parseAppUrlParams, and buildShareUrl', () => {
+    globalThis.window = {
+      location: {
+        origin: 'https://sidlocz.github.io',
+        pathname: '/MyiNatAnimated/',
+        hash: '',
+      } as unknown as Location,
+    } as unknown as Window & typeof globalThis;
+
+    const state = {
+      taxonId: 428218,
+      extraParams: {
+        captive: 'false',
+        introduced: 'true',
+        nelat: '48.411698879',
+        nelng: '28.406267166',
+        quality_grade: 'needs_id',
+        swlat: '39.531162916',
+        swlng: '6.750004292',
+      },
+      sequenceType: 'observed' as const,
+      filterObscured: true,
+    };
+
+    const qs = buildAppSearchParams(state).toString();
+    expect(parseAppUrlParams(qs)).toEqual(state);
+
+    const bboxOnlyShare = buildShareUrl({
+      extraParams: {
+        lat: '48.77',
+        lng: '16.97',
+        radius: '82.18',
+        threatened: 'true',
+      },
+    });
+    const parsedShare = new URL(bboxOnlyShare);
+    expect(parsedShare.searchParams.get('autoload')).toBe('1');
+    expect(parsedShare.searchParams.get('lat')).toBe('48.77');
+    expect(parsedShare.searchParams.get('lng')).toBe('16.97');
+    expect(parsedShare.searchParams.get('radius')).toBe('82.18');
+    expect(parsedShare.searchParams.get('threatened')).toBe('true');
+  });
 });

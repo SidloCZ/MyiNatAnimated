@@ -12,6 +12,7 @@ import {
   MapPin,
   Leaf,
   Loader2,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { DEMO_USER, getDemoObservations } from '../services/demoData';
 import {
@@ -71,7 +72,11 @@ function resolveInitialUsername(
   if (initialUrlParams?.username !== undefined) {
     return initialUrlParams.username;
   }
-  if (initialUrlParams?.taxonId !== undefined || initialUrlParams?.placeId !== undefined) {
+  if (
+    initialUrlParams?.taxonId !== undefined ||
+    initialUrlParams?.placeId !== undefined ||
+    (initialUrlParams?.extraParams && Object.keys(initialUrlParams.extraParams).length > 0)
+  ) {
     return '';
   }
   try {
@@ -102,6 +107,9 @@ export const SearchForm: React.FC<SearchFormProps> = ({
   );
   const [selectedPlace, setSelectedPlace] = useState<InatPlaceAutocompleteResult | null>(
     () => initialFilters?.place ?? null
+  );
+  const [extraParams, setExtraParams] = useState<Record<string, string>>(
+    () => initialFilters?.extraParams ?? initialUrlParams?.extraParams ?? {}
   );
   const [isAllRange, setIsAllRange] = useState<boolean>(() => {
     if (initialFilters) return initialFilters.isAllRange;
@@ -299,8 +307,9 @@ export const SearchForm: React.FC<SearchFormProps> = ({
       d1: isAllRange ? '' : dateFrom,
       d2: isAllRange ? '' : dateTo,
       isAllRange,
+      extraParams: Object.keys(extraParams).length > 0 ? extraParams : undefined,
     });
-  }, [username, selectedTaxon, selectedPlace, dateFrom, dateTo, isAllRange]);
+  }, [username, selectedTaxon, selectedPlace, dateFrom, dateTo, isAllRange, extraParams]);
 
   const executeObservationFetch = useCallback(
     async (params: {
@@ -309,11 +318,16 @@ export const SearchForm: React.FC<SearchFormProps> = ({
       place: InatPlaceAutocompleteResult | null;
       d1?: string;
       d2?: string;
+      extraParams?: Record<string, string>;
     }) => {
       const cleanUsername = params.username.trim();
       const activeT = translations[locale];
+      const normalizedExtra =
+        params.extraParams && Object.keys(params.extraParams).length > 0
+          ? params.extraParams
+          : undefined;
 
-      if (!cleanUsername && !params.taxon && !params.place) {
+      if (!cleanUsername && !params.taxon && !params.place && !normalizedExtra) {
         setErrorText(activeT.filterRequired);
         return;
       }
@@ -338,6 +352,7 @@ export const SearchForm: React.FC<SearchFormProps> = ({
         placeId: params.place?.id,
         d1: params.d1,
         d2: params.d2,
+        extraParams: normalizedExtra,
         locale,
         maxObservations,
       };
@@ -392,8 +407,12 @@ export const SearchForm: React.FC<SearchFormProps> = ({
     const initialAllRange = urlParams?.isAllRange === true;
     const initialD1 = initialAllRange ? '' : urlParams?.d1 || '';
     const initialD2 = initialAllRange ? '' : urlParams?.d2 || '';
+    const initialExtra =
+      urlParams?.extraParams && Object.keys(urlParams.extraParams).length > 0
+        ? urlParams.extraParams
+        : undefined;
 
-    const hasUrlFilter = Boolean(urlParams?.username || hasTaxonId || hasPlaceId);
+    const hasUrlFilter = Boolean(urlParams?.username || hasTaxonId || hasPlaceId || initialExtra);
     const shouldAutoload =
       !hasTriggeredInitialAutoloadRef.current &&
       (urlParams?.autoload === true || (hasUrlFilter && urlParams?.autoload !== false));
@@ -414,6 +433,7 @@ export const SearchForm: React.FC<SearchFormProps> = ({
         d1: initialD1,
         d2: initialD2,
         isAllRange: initialAllRange,
+        extraParams: initialExtra,
       });
 
       if (shouldAutoload && !hasTriggeredInitialAutoloadRef.current) {
@@ -425,6 +445,7 @@ export const SearchForm: React.FC<SearchFormProps> = ({
           place: hydratedPlace,
           d1: initialD1 || undefined,
           d2: initialD2 || undefined,
+          extraParams: initialExtra,
         });
       }
     };
@@ -621,6 +642,7 @@ export const SearchForm: React.FC<SearchFormProps> = ({
     setUsername(DEMO_USER);
     setSelectedTaxon(null);
     setSelectedPlace(null);
+    setExtraParams({});
     setErrorText(null);
     onDataLoaded(getDemoObservations(locale), DEMO_USER);
   };
@@ -651,7 +673,15 @@ export const SearchForm: React.FC<SearchFormProps> = ({
         setIsAllRange(false);
         setDateFrom(parsed.d1 || '');
         setDateTo(parsed.d2 || '');
+      } else {
+        setIsAllRange(false);
+        setDateFrom('');
+        setDateTo('');
+        setRawInputFrom('');
+        setRawInputTo('');
       }
+
+      setExtraParams(parsed.extraParams ?? {});
 
       const [resolvedTaxon, resolvedPlace] = await Promise.all([
         parsed.taxonId ? fetchTaxonById(parsed.taxonId, locale).catch(() => null) : Promise.resolve(null),
@@ -760,6 +790,7 @@ export const SearchForm: React.FC<SearchFormProps> = ({
         d1: isAllRange ? undefined : dateFrom || undefined,
         d2: isAllRange ? undefined : dateTo || undefined,
         isAllRange,
+        extraParams: Object.keys(extraParams).length > 0 ? extraParams : undefined,
       });
 
     try {
@@ -800,7 +831,87 @@ export const SearchForm: React.FC<SearchFormProps> = ({
       place: selectedPlace,
       d1: resolvedFrom,
       d2: resolvedTo,
+      extraParams,
     });
+  };
+
+  const formatDecimal = (val: string, decimals = 2): string => {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return val;
+    const formatted = num.toFixed(decimals);
+    return locale === 'cs' ? formatted.replace('.', ',') : formatted;
+  };
+
+  const urlFilterChips = (() => {
+    const chips: Array<{ id: string; label: string; title: string; keysToRemove: string[] }> = [];
+    const consumed = new Set<string>();
+
+    if (
+      extraParams.nelat !== undefined &&
+      extraParams.nelng !== undefined &&
+      extraParams.swlat !== undefined &&
+      extraParams.swlng !== undefined
+    ) {
+      consumed.add('nelat');
+      consumed.add('nelng');
+      consumed.add('swlat');
+      consumed.add('swlng');
+      chips.push({
+        id: '__bbox__',
+        label: `${t.mapBoundsLabel}: ${formatDecimal(extraParams.swlat)}, ${formatDecimal(extraParams.swlng)} – ${formatDecimal(extraParams.nelat)}, ${formatDecimal(extraParams.nelng)}`,
+        title: `swlat=${extraParams.swlat}, swlng=${extraParams.swlng}, nelat=${extraParams.nelat}, nelng=${extraParams.nelng}`,
+        keysToRemove: ['nelat', 'nelng', 'swlat', 'swlng'],
+      });
+    }
+
+    if (
+      extraParams.lat !== undefined &&
+      extraParams.lng !== undefined &&
+      extraParams.radius !== undefined
+    ) {
+      consumed.add('lat');
+      consumed.add('lng');
+      consumed.add('radius');
+      const kmNum = Number(extraParams.radius);
+      const kmStr = Number.isFinite(kmNum)
+        ? locale === 'cs'
+          ? kmNum.toFixed(1).replace('.', ',')
+          : kmNum.toFixed(1)
+        : extraParams.radius;
+      chips.push({
+        id: '__radius__',
+        label: `${t.radiusFilterLabel(kmStr)} (${formatDecimal(extraParams.lat)}, ${formatDecimal(extraParams.lng)})`,
+        title: `lat=${extraParams.lat}, lng=${extraParams.lng}, radius=${extraParams.radius} km`,
+        keysToRemove: ['lat', 'lng', 'radius'],
+      });
+    }
+
+    const remainingKeys = Object.keys(extraParams)
+      .filter((k) => !consumed.has(k))
+      .sort((a, b) => a.localeCompare(b));
+
+    for (const key of remainingKeys) {
+      const value = extraParams[key];
+      chips.push({
+        id: key,
+        label: value === 'true' ? key : `${key}: ${value}`,
+        title: `${key}=${value}`,
+        keysToRemove: [key],
+      });
+    }
+
+    return chips;
+  })();
+
+  const handleRemoveFilterKeys = (keys: string[]) => {
+    setExtraParams((prev) => {
+      const next = { ...prev };
+      for (const k of keys) {
+        delete next[k];
+      }
+      return next;
+    });
+    setErrorText(null);
   };
 
   return (
@@ -890,6 +1001,51 @@ export const SearchForm: React.FC<SearchFormProps> = ({
             </p>
           )}
         </div>
+
+        {urlFilterChips.length > 0 && (
+          <div className="mb-5 p-3 rounded-xl bg-emerald-500/5 border border-emerald-500/25">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300 uppercase tracking-wider">
+                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                {t.activeUrlFiltersLabel}
+              </span>
+              {urlFilterChips.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExtraParams({});
+                    setErrorText(null);
+                  }}
+                  disabled={isLoading}
+                  className="text-xs text-slate-300 hover:text-rose-300 transition cursor-pointer"
+                >
+                  {t.clearAllUrlFiltersBtn}
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {urlFilterChips.map((chip) => (
+                <span
+                  key={chip.id}
+                  title={chip.title}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700/80 text-xs text-slate-200"
+                >
+                  <span className="truncate max-w-[260px]">{chip.label}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveFilterKeys(chip.keysToRemove)}
+                    disabled={isLoading}
+                    title={t.removeUrlFilterTitle}
+                    aria-label={`${t.removeUrlFilterTitle}: ${chip.label}`}
+                    className="p-0.5 text-slate-400 hover:text-rose-300 hover:bg-slate-800 rounded transition cursor-pointer shrink-0"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-5">
           {/* Username (optional) */}

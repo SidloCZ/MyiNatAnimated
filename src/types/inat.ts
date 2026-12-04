@@ -103,5 +103,6 @@ export interface SearchFilters {
   d1: string; // 'YYYY-MM-DD' or ''
   d2: string; // 'YYYY-MM-DD' or ''
   isAllRange: boolean;
+  extraParams?: Record<string, string>;
 }
 

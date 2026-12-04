@@ -1,3 +1,5 @@
+import { extractExtraInatParams } from './inatUrlParser';
+
 export interface AppUrlParams {
   username?: string;
   taxonId?: number;
@@ -5,11 +7,23 @@ export interface AppUrlParams {
   d1?: string;
   d2?: string;
   isAllRange?: boolean;
+  extraParams?: Record<string, string>;
   sequenceType?: 'observed' | 'created';
   filterObscured?: boolean;
   filterIsolated?: boolean;
   autoload?: boolean;
 }
+
+const APP_RESERVED_QUERY_KEYS = new Set([
+  'user_id',
+  'd1',
+  'd2',
+  'all_dates',
+  'sequence',
+  'filter_obscured',
+  'filter_isolated',
+  'autoload',
+]);
 
 function parsePositiveInt(raw: string | null): number | undefined {
   if (!raw) return undefined;
@@ -94,6 +108,14 @@ export function parseAppUrlParams(search: string): AppUrlParams {
     result.autoload = autoload;
   }
 
+  const extraParams = extractExtraInatParams(params, {
+    hasSingleTaxonId: result.taxonId !== undefined,
+    hasSinglePlaceId: result.placeId !== undefined,
+  });
+  if (Object.keys(extraParams).length > 0) {
+    result.extraParams = extraParams;
+  }
+
   return result;
 }
 
@@ -105,11 +127,15 @@ export function buildAppSearchParams(state: AppUrlParams): URLSearchParams {
     params.set('user_id', cleanUser);
   }
 
-  if (typeof state.taxonId === 'number' && Number.isInteger(state.taxonId) && state.taxonId > 0) {
+  const hasSingleTaxonId =
+    typeof state.taxonId === 'number' && Number.isInteger(state.taxonId) && state.taxonId > 0;
+  if (hasSingleTaxonId && state.taxonId !== undefined) {
     params.set('taxon_id', state.taxonId.toString());
   }
 
-  if (typeof state.placeId === 'number' && Number.isInteger(state.placeId) && state.placeId > 0) {
+  const hasSinglePlaceId =
+    typeof state.placeId === 'number' && Number.isInteger(state.placeId) && state.placeId > 0;
+  if (hasSinglePlaceId && state.placeId !== undefined) {
     params.set('place_id', state.placeId.toString());
   }
 
@@ -118,6 +144,19 @@ export function buildAppSearchParams(state: AppUrlParams): URLSearchParams {
   } else {
     if (state.d1) params.set('d1', state.d1);
     if (state.d2) params.set('d2', state.d2);
+  }
+
+  if (state.extraParams) {
+    const sortedEntries = Object.entries(state.extraParams).sort(([a], [b]) =>
+      a.localeCompare(b)
+    );
+    for (const [key, value] of sortedEntries) {
+      if (!value) continue;
+      if (APP_RESERVED_QUERY_KEYS.has(key)) continue;
+      if (key === 'taxon_id' && hasSingleTaxonId) continue;
+      if (key === 'place_id' && hasSinglePlaceId) continue;
+      params.set(key, value);
+    }
   }
 
   if (state.sequenceType === 'observed' || state.sequenceType === 'created') {
@@ -156,7 +195,8 @@ export function buildShareUrl(state: AppUrlParams): string {
   const hasSearchFilter = Boolean(
     state.username?.trim() ||
     (typeof state.taxonId === 'number' && Number.isInteger(state.taxonId) && state.taxonId > 0) ||
-    (typeof state.placeId === 'number' && Number.isInteger(state.placeId) && state.placeId > 0)
+    (typeof state.placeId === 'number' && Number.isInteger(state.placeId) && state.placeId > 0) ||
+    (state.extraParams && Object.keys(state.extraParams).length > 0)
   );
 
   const params = buildAppSearchParams({

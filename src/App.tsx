@@ -104,6 +104,7 @@ export function App() {
       d1: hydratedFilters.d1 || undefined,
       d2: hydratedFilters.d2 || undefined,
       isAllRange: hydratedFilters.isAllRange,
+      extraParams: hydratedFilters.extraParams,
       sequenceType,
       filterObscured,
       filterIsolated,
@@ -119,6 +120,7 @@ export function App() {
           d1: hydratedFilters.d1 || undefined,
           d2: hydratedFilters.d2 || undefined,
           isAllRange: hydratedFilters.isAllRange,
+          extraParams: hydratedFilters.extraParams,
         }
       : {
           username: initialUrlParams.username,
@@ -127,6 +129,7 @@ export function App() {
           d1: initialUrlParams.d1,
           d2: initialUrlParams.d2,
           isAllRange: initialUrlParams.isAllRange,
+          extraParams: initialUrlParams.extraParams,
         };
     return buildShareUrl({
       ...filterFields,

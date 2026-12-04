@@ -131,6 +131,22 @@ describe('cache key construction', () => {
     expect(cache.buildObservationCacheKey('AntsCzech', undefined, undefined, 'en')).toBe(
       'myinat_obs_antsczech_tall_pall_all_all_en'
     );
+    const keyA = cache.buildObservationCacheKey('', undefined, undefined, 'en', 428218, undefined, {
+      swlng: '6.75',
+      nelat: '48.41',
+      nelng: '28.40',
+      swlat: '39.53',
+    });
+    const keyB = cache.buildObservationCacheKey('', undefined, undefined, 'en', 428218, undefined, {
+      nelat: '48.41',
+      nelng: '28.40',
+      swlat: '39.53',
+      swlng: '6.75',
+    });
+    expect(keyA).toBe(keyB);
+    expect(keyA).not.toBe(
+      cache.buildObservationCacheKey('', undefined, undefined, 'en', 428218, undefined)
+    );
   });
 });
 
@@ -341,5 +357,55 @@ describe('iNaturalist API v1 extensions', () => {
     await expect(
       fetchObservations({ username: 'antsczech', useCache: false, signal: controller.signal, locale: 'en' })
     ).rejects.toThrow(/cancelled/i);
+  });
+
+  it('forwards extraParams to /v1/observations without overriding pagination/order params', async () => {
+    const fetchMock = vi.fn(async (urlStr: string) => {
+      const url = new URL(urlStr);
+      const perPage = Number(url.searchParams.get('per_page'));
+      if (perPage === 0) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ total_results: 1 }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ results: [makeObs(1)] }),
+      };
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await fetchObservationsPaginated({
+      taxonId: 428218,
+      extraParams: {
+        nelat: '48.411698879',
+        nelng: '28.406267166',
+        swlat: '39.531162916',
+        swlng: '6.750004292',
+        captive: 'false',
+        introduced: 'true',
+        order_by: 'votes',
+        geo: 'false',
+      },
+      useCache: false,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const countUrl = new URL(fetchMock.mock.calls[0][0] as string);
+    expect(countUrl.searchParams.get('nelat')).toBe('48.411698879');
+    expect(countUrl.searchParams.get('swlng')).toBe('6.750004292');
+    expect(countUrl.searchParams.get('captive')).toBe('false');
+    expect(countUrl.searchParams.get('introduced')).toBe('true');
+    expect(countUrl.searchParams.get('geo')).toBe('true');
+
+    const dataUrl = new URL(fetchMock.mock.calls[1][0] as string);
+    expect(dataUrl.searchParams.get('taxon_id')).toBe('428218');
+    expect(dataUrl.searchParams.get('nelat')).toBe('48.411698879');
+    expect(dataUrl.searchParams.get('order_by')).toBe('id');
+    expect(dataUrl.searchParams.get('order')).toBe('asc');
+    expect(dataUrl.searchParams.get('geo')).toBe('true');
   });
 });

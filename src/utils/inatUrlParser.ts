@@ -5,6 +5,190 @@ export interface ParsedInatUrl {
   d1?: string;
   d2?: string;
   qualityGrade?: string;
+  extraParams?: Record<string, string>;
+}
+
+const BOOLEAN_FILTER_PARAMS = new Set([
+  'captive',
+  'introduced',
+  'native',
+  'endemic',
+  'threatened',
+  'popular',
+  'photos',
+  'sounds',
+  'verifiable',
+  'identified',
+  'out_of_range',
+  'licensed',
+  'photo_licensed',
+  'sound_licensed',
+  'acc',
+  'mappable',
+  'reviewed',
+  'disagreements',
+]);
+
+const STRING_FILTER_PARAMS = new Set([
+  'quality_grade',
+  'license',
+  'photo_license',
+  'sound_license',
+  'project_id',
+  'not_in_project',
+  'without_taxon_id',
+  'without_taxon_ids',
+  'ident_user_id',
+  'iconic_taxa',
+  'rank',
+  'hrank',
+  'lrank',
+  'month',
+  'year',
+  'day',
+  'created_d1',
+  'created_d2',
+  'created_on',
+  'q',
+  'search_on',
+  'term_id',
+  'term_value_id',
+  'without_term_id',
+  'without_term_value_id',
+  'list_id',
+  'id',
+  'acc_above',
+  'acc_below',
+  'geoprivacy',
+  'taxon_geoprivacy',
+  'annotation_user_id',
+]);
+
+const IGNORED_INAT_PARAMS = new Set([
+  'subview',
+  'view',
+  'order_by',
+  'order',
+  'page',
+  'per_page',
+  'id_above',
+  'id_below',
+  'geo',
+  'locale',
+  'utf8',
+  'commit',
+  'spam',
+]);
+
+function parsePositiveIntList(raw: string | null | undefined): {
+  single?: number;
+  multi?: string;
+} {
+  if (!raw) return {};
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'any') return {};
+  const parts = trimmed
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return {};
+  if (!parts.every((p) => /^\d+$/.test(p) && Number.parseInt(p, 10) > 0)) {
+    return {};
+  }
+  if (parts.length === 1) {
+    return { single: Number.parseInt(parts[0], 10) };
+  }
+  return { multi: parts.join(',') };
+}
+
+function parseBooleanFilterValue(raw: string | null): 'true' | 'false' | undefined {
+  if (raw === null) return undefined;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === '' || normalized === 'true' || normalized === '1') return 'true';
+  if (normalized === 'false' || normalized === '0') return 'false';
+  return undefined;
+}
+
+function parseFiniteCoord(raw: string | null, min: number, max: number): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num < min || num > max) return undefined;
+  return trimmed;
+}
+
+function parsePositiveNumberString(raw: string | null): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num <= 0) return undefined;
+  return trimmed;
+}
+
+export function extractExtraInatParams(
+  sp: URLSearchParams,
+  options?: { hasSingleTaxonId?: boolean; hasSinglePlaceId?: boolean }
+): Record<string, string> {
+  const extra: Record<string, string> = {};
+
+  for (const key of BOOLEAN_FILTER_PARAMS) {
+    if (!sp.has(key)) continue;
+    const val = parseBooleanFilterValue(sp.get(key));
+    if (val !== undefined) {
+      extra[key] = val;
+    }
+  }
+
+  // Bounding box (all 4 required and valid)
+  const nelat = parseFiniteCoord(sp.get('nelat'), -90, 90);
+  const nelng = parseFiniteCoord(sp.get('nelng'), -180, 180);
+  const swlat = parseFiniteCoord(sp.get('swlat'), -90, 90);
+  const swlng = parseFiniteCoord(sp.get('swlng'), -180, 180);
+  if (nelat !== undefined && nelng !== undefined && swlat !== undefined && swlng !== undefined) {
+    extra.nelat = nelat;
+    extra.nelng = nelng;
+    extra.swlat = swlat;
+    extra.swlng = swlng;
+  }
+
+  // Circle radius (all 3 required and valid)
+  const lat = parseFiniteCoord(sp.get('lat'), -90, 90);
+  const lng = parseFiniteCoord(sp.get('lng'), -180, 180);
+  const radius = parsePositiveNumberString(sp.get('radius'));
+  if (lat !== undefined && lng !== undefined && radius !== undefined) {
+    extra.lat = lat;
+    extra.lng = lng;
+    extra.radius = radius;
+  }
+
+  for (const key of STRING_FILTER_PARAMS) {
+    if (!sp.has(key)) continue;
+    const raw = sp.get(key)?.trim();
+    if (!raw || raw.toLowerCase() === 'any') continue;
+    extra[key] = raw;
+  }
+
+  // Multi-ID fallback for taxon_id / place_id when not already represented as a single ID
+  if (!options?.hasSingleTaxonId) {
+    const parsedTaxon = parsePositiveIntList(sp.get('taxon_id'));
+    if (parsedTaxon.multi) {
+      extra.taxon_id = parsedTaxon.multi;
+    }
+  }
+  if (!options?.hasSinglePlaceId) {
+    const parsedPlace = parsePositiveIntList(sp.get('place_id'));
+    if (parsedPlace.multi) {
+      extra.place_id = parsedPlace.multi;
+    }
+  }
+
+  for (const ignoredKey of IGNORED_INAT_PARAMS) {
+    delete extra[ignoredKey];
+  }
+
+  return extra;
 }
 
 const INAT_ALLOWED_DOMAINS = [
@@ -36,14 +220,6 @@ function isInaturalistHost(hostname: string): boolean {
   return INAT_ALLOWED_DOMAINS.some(
     (domain) => host === domain || host.endsWith(`.${domain}`)
   );
-}
-
-function parsePositiveInt(raw: string | null | undefined): number | undefined {
-  if (!raw) return undefined;
-  const firstPart = raw.trim().split(',')[0]?.trim();
-  if (!firstPart || !/^\d+$/.test(firstPart)) return undefined;
-  const num = Number.parseInt(firstPart, 10);
-  return Number.isInteger(num) && num > 0 ? num : undefined;
 }
 
 function parseIsoDate(raw: string | null | undefined): string | undefined {
@@ -102,14 +278,14 @@ export function parseInaturalistUrl(rawUrl: string): ParsedInatUrl | null {
     result.username = rawUser;
   }
 
-  const taxonId = parsePositiveInt(sp.get('taxon_id'));
-  if (taxonId !== undefined) {
-    result.taxonId = taxonId;
+  const parsedTaxonId = parsePositiveIntList(sp.get('taxon_id'));
+  if (parsedTaxonId.single !== undefined) {
+    result.taxonId = parsedTaxonId.single;
   }
 
-  const placeId = parsePositiveInt(sp.get('place_id'));
-  if (placeId !== undefined) {
-    result.placeId = placeId;
+  const parsedPlaceId = parsePositiveIntList(sp.get('place_id'));
+  if (parsedPlaceId.single !== undefined) {
+    result.placeId = parsedPlaceId.single;
   }
 
   const d1 = parseIsoDate(sp.get('d1'));
@@ -128,11 +304,6 @@ export function parseInaturalistUrl(rawUrl: string): ParsedInatUrl | null {
       result.d1 = onDate;
       result.d2 = onDate;
     }
-  }
-
-  const qualityGrade = sp.get('quality_grade')?.trim();
-  if (qualityGrade) {
-    result.qualityGrade = qualityGrade;
   }
 
   // Extract path patterns as fallbacks
@@ -168,6 +339,19 @@ export function parseInaturalistUrl(rawUrl: string): ParsedInatUrl | null {
         result.placeId = pathPlaceId;
       }
     }
+  }
+
+  const extraParams = extractExtraInatParams(sp, {
+    hasSingleTaxonId: result.taxonId !== undefined,
+    hasSinglePlaceId: result.placeId !== undefined,
+  });
+
+  if (extraParams.quality_grade) {
+    result.qualityGrade = extraParams.quality_grade;
+  }
+
+  if (Object.keys(extraParams).length > 0) {
+    result.extraParams = extraParams;
   }
 
   if (Object.keys(result).length === 0) {

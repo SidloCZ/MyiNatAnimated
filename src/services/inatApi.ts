@@ -215,6 +215,7 @@ export interface FetchOptions {
   placeId?: number;
   d1?: string;
   d2?: string;
+  extraParams?: Record<string, string>;
   maxObservations?: number;
   startAfterId?: number;
   useCache?: boolean;
@@ -229,6 +230,7 @@ export interface ObservationCountOptions {
   placeId?: number;
   d1?: string;
   d2?: string;
+  extraParams?: Record<string, string>;
   signal?: AbortSignal;
   locale?: Language;
 }
@@ -240,22 +242,60 @@ export interface PaginatedObservationsResult {
   hasMore: boolean;
 }
 
+const RESERVED_API_PARAMS = new Set([
+  'geo',
+  'per_page',
+  'page',
+  'order_by',
+  'order',
+  'id_above',
+  'id_below',
+  'locale',
+  'user_id',
+  'd1',
+  'd2',
+]);
+
 function appendFilterParams(
   params: URLSearchParams,
-  filters: { username?: string; taxonId?: number; placeId?: number; d1?: string; d2?: string }
+  filters: {
+    username?: string;
+    taxonId?: number;
+    placeId?: number;
+    d1?: string;
+    d2?: string;
+    extraParams?: Record<string, string>;
+  }
 ): void {
   const cleanUser = filters.username?.trim();
   if (cleanUser) {
     params.append('user_id', cleanUser);
   }
-  if (typeof filters.taxonId === 'number' && Number.isInteger(filters.taxonId) && filters.taxonId > 0) {
+  const hasSingleTaxonId =
+    typeof filters.taxonId === 'number' && Number.isInteger(filters.taxonId) && filters.taxonId > 0;
+  if (hasSingleTaxonId && filters.taxonId !== undefined) {
     params.append('taxon_id', filters.taxonId.toString());
   }
-  if (typeof filters.placeId === 'number' && Number.isInteger(filters.placeId) && filters.placeId > 0) {
+  const hasSinglePlaceId =
+    typeof filters.placeId === 'number' && Number.isInteger(filters.placeId) && filters.placeId > 0;
+  if (hasSinglePlaceId && filters.placeId !== undefined) {
     params.append('place_id', filters.placeId.toString());
   }
   if (filters.d1) params.append('d1', filters.d1);
   if (filters.d2) params.append('d2', filters.d2);
+
+  if (filters.extraParams) {
+    const sortedEntries = Object.entries(filters.extraParams).sort(([a], [b]) =>
+      a.localeCompare(b)
+    );
+    for (const [key, value] of sortedEntries) {
+      if (!value) continue;
+      if (RESERVED_API_PARAMS.has(key)) continue;
+      if (key === 'taxon_id' && hasSingleTaxonId) continue;
+      if (key === 'place_id' && hasSinglePlaceId) continue;
+      params.append(key, value);
+    }
+  }
 }
 
 export async function fetchObservationCount(
@@ -305,6 +345,7 @@ export async function fetchObservationsPaginated(
     placeId,
     d1,
     d2,
+    extraParams,
     startAfterId = 0,
     useCache = true,
     locale = 'en',
@@ -312,12 +353,24 @@ export async function fetchObservationsPaginated(
     signal,
   } = options;
 
+  const normalizedExtraParams =
+    extraParams && Object.keys(extraParams).length > 0 ? extraParams : undefined;
   const cleanUsername = username?.trim() || '';
   const effectiveMaxObservations = options.maxObservations ?? (cleanUsername ? 50000 : 1000);
   const isContinuation = startAfterId > 0;
 
   if (useCache && !isContinuation) {
-    const cached = await getCachedObservations(cleanUsername, d1, d2, locale, taxonId, placeId);
+    const cached = normalizedExtraParams
+      ? await getCachedObservations(
+          cleanUsername,
+          d1,
+          d2,
+          locale,
+          taxonId,
+          placeId,
+          normalizedExtraParams
+        )
+      : await getCachedObservations(cleanUsername, d1, d2, locale, taxonId, placeId);
     if (cached && cached.length > 0) {
       if (onProgress) onProgress(cached.length, cached.length);
       const cachedLastId = cached.reduce((max, obs) => Math.max(max, obs.id), 0);
@@ -338,6 +391,7 @@ export async function fetchObservationsPaginated(
       placeId,
       d1,
       d2,
+      extraParams: normalizedExtraParams,
       signal,
       locale,
     });
@@ -388,6 +442,7 @@ export async function fetchObservationsPaginated(
       placeId,
       d1,
       d2,
+      extraParams: normalizedExtraParams,
     });
     if (lastId > 0) {
       params.append('id_above', lastId.toString());
@@ -439,7 +494,20 @@ export async function fetchObservationsPaginated(
 
   // Save to cache only for initial page loads
   if (!isContinuation) {
-    await setCachedObservations(cleanUsername, d1, d2, allObservations, locale, taxonId, placeId);
+    if (normalizedExtraParams) {
+      await setCachedObservations(
+        cleanUsername,
+        d1,
+        d2,
+        allObservations,
+        locale,
+        taxonId,
+        placeId,
+        normalizedExtraParams
+      );
+    } else {
+      await setCachedObservations(cleanUsername, d1, d2, allObservations, locale, taxonId, placeId);
+    }
   }
 
   const hasMore = !endedByShortBatch && lastBatchLength > 0 && allObservations.length < totalAvailable;
