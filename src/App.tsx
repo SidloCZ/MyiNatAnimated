@@ -3,7 +3,11 @@ import { Bug, MapPin } from 'lucide-react';
 import { InatObservation, HighlightItem, SearchFilters } from './types/inat';
 import { TimelineData } from './types/timeline';
 import { PreloadedSprites, preloadSprites } from './engine/spriteAtlas';
-import { pickSuggestedHighlights, getRecommendedHighlightCounts } from './services/highlightScorer';
+import {
+  pickSuggestedHighlights,
+  getRecommendedHighlightCounts,
+  selectRecommendedHighlightIds,
+} from './services/highlightScorer';
 import { buildTimeline, computeAutoPacing } from './engine/timelineBuilder';
 import { getTaxonVisuals } from './assets/icons/taxaIcons';
 import {
@@ -213,15 +217,8 @@ export function App() {
     const highlights = pickSuggestedHighlights(pool, maxPoolSize);
     setSuggestedHighlights(highlights);
 
-    // Pre-select recommended count of highlights by default sorted by overall score
-    const topByScore = [...highlights].sort((a, b) => {
-      const diffScore = b.score - a.score;
-      if (diffScore !== 0) return diffScore;
-      const diffFaves = (b.observation.faves_count || 0) - (a.observation.faves_count || 0);
-      if (diffFaves !== 0) return diffFaves;
-      return (b.observation.comments_count || 0) - (a.observation.comments_count || 0);
-    });
-    const defaultIds = new Set(topByScore.slice(0, recommendedCount).map((h) => h.observation.id));
+    // Pre-select recommended count of highlights by default sorted by overall score (with random tie-breaking)
+    const defaultIds = new Set(selectRecommendedHighlightIds(highlights, recommendedCount));
     setSelectedHighlightIds(defaultIds);
 
     setStep('highlights');

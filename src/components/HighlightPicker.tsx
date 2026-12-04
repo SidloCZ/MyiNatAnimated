@@ -17,7 +17,10 @@ import {
 } from 'lucide-react';
 import { InatObservation, HighlightItem } from '../types/inat';
 import { getObservationPhotoUrl } from '../services/inatApi';
-import { calculateObservationScore } from '../services/highlightScorer';
+import {
+  calculateObservationScore,
+  selectRecommendedHighlightIds,
+} from '../services/highlightScorer';
 import { Language, translations, formatLocalizedDate } from '../i18n/translations';
 import { isItalicTaxonRank } from '../utils/taxonomy';
 
@@ -440,19 +443,10 @@ export const HighlightPicker: React.FC<HighlightPickerProps> = ({
             <button
               type="button"
               onClick={() => {
-                const topByOverallScore = [...suggestedHighlights]
-                  .sort((a, b) => {
-                    const diffScore = b.score - a.score;
-                    if (diffScore !== 0) return diffScore;
-                    const diffFaves =
-                      (b.observation.faves_count || 0) - (a.observation.faves_count || 0);
-                    if (diffFaves !== 0) return diffFaves;
-                    return (
-                      (b.observation.comments_count || 0) - (a.observation.comments_count || 0)
-                    );
-                  })
-                  .slice(0, Math.max(1, recommendedCount))
-                  .map((h) => h.observation.id);
+                const topByOverallScore = selectRecommendedHighlightIds(
+                  suggestedHighlights,
+                  Math.max(1, recommendedCount)
+                );
 
                 if (onSelectBatch) {
                   onSelectBatch(topByOverallScore);

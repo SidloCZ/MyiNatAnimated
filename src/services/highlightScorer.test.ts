@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { calculateObservationScore, pickSuggestedHighlights, getRecommendedHighlightCounts } from './highlightScorer';
-import { InatObservation } from '../types/inat';
+import {
+  calculateObservationScore,
+  pickSuggestedHighlights,
+  getRecommendedHighlightCounts,
+  selectRecommendedHighlightIds,
+} from './highlightScorer';
+import { InatObservation, HighlightItem } from '../types/inat';
 
 describe('highlightScorer', () => {
   it('correctly calculates observation score based solely on faves, comments, identifications and research grade', () => {
@@ -178,6 +183,155 @@ describe('highlightScorer', () => {
       const count1000 = getRecommendedHighlightCounts(1000);
       expect(count1000.recommendedCount).toBeGreaterThanOrEqual(25);
       expect(count1000.recommendedCount).toBeLessThanOrEqual(32);
+    });
+  });
+
+  describe('random tie-breaking for equal-scored highlights', () => {
+    it('pickSuggestedHighlights breaks ties via randomFn across the timeline while preserving chronological output order', () => {
+      // 10 chronologically ordered observations with identical score and engagement
+      const observations: InatObservation[] = Array.from({ length: 10 }, (_, i) => ({
+        id: i + 1,
+        uuid: `uuid-${i + 1}`,
+        observed_on: `2024-06-${String(i + 1).padStart(2, '0')}`,
+        created_at: `2024-06-${String(i + 1).padStart(2, '0')}`,
+        faves_count: 0,
+        comments_count: 0,
+        identifications_count: 2,
+        quality_grade: 'needs_id',
+        photos: [],
+      }));
+
+      // Descending random values prefer later observations (#10, #9, #8) instead of earliest (#1, #2, #3)
+      let step = 0;
+      const descendingRandom = () => {
+        step += 1;
+        return 1 - step * 0.05;
+      };
+
+      const highlights = pickSuggestedHighlights(observations, 3, descendingRandom);
+      expect(highlights.map(h => h.observation.id)).toEqual([8, 9, 10]);
+    });
+
+    it('pickSuggestedHighlights always keeps strictly higher-scored observations ahead of random tie-breaking', () => {
+      const observations: InatObservation[] = [
+        {
+          id: 1,
+          uuid: 'uuid-1',
+          observed_on: '2024-06-01',
+          created_at: '2024-06-01',
+          faves_count: 0,
+          comments_count: 0,
+          identifications_count: 2,
+          quality_grade: 'needs_id',
+          photos: [],
+        },
+        {
+          id: 2,
+          uuid: 'uuid-2',
+          observed_on: '2024-06-02',
+          created_at: '2024-06-02',
+          faves_count: 2,
+          comments_count: 0,
+          identifications_count: 2,
+          quality_grade: 'research',
+          photos: [],
+        },
+        {
+          id: 3,
+          uuid: 'uuid-3',
+          observed_on: '2024-06-03',
+          created_at: '2024-06-03',
+          faves_count: 0,
+          comments_count: 0,
+          identifications_count: 2,
+          quality_grade: 'needs_id',
+          photos: [],
+        },
+        {
+          id: 4,
+          uuid: 'uuid-4',
+          observed_on: '2024-06-04',
+          created_at: '2024-06-04',
+          faves_count: 0,
+          comments_count: 0,
+          identifications_count: 2,
+          quality_grade: 'needs_id',
+          photos: [],
+        },
+      ];
+
+      // Even if obs 2 gets the worst random value, its higher engagement & score must guarantee selection
+      const weights = [0.2, 0.99, 0.8, 0.1];
+      let idx = 0;
+      const highlights = pickSuggestedHighlights(observations, 2, () => weights[idx++] ?? 0.5);
+      expect(highlights.map(h => h.observation.id)).toEqual([2, 4]);
+    });
+
+    it('selectRecommendedHighlightIds breaks ties randomly and still prioritizes strictly higher-scored highlights', () => {
+      const pool: HighlightItem[] = [
+        {
+          observation: {
+            id: 1,
+            uuid: 'uuid-1',
+            observed_on: '2024-05-01',
+            created_at: '2024-05-01',
+            faves_count: 0,
+            comments_count: 0,
+            identifications_count: 2,
+            quality_grade: 'research',
+            photos: [],
+          },
+          score: 2,
+        },
+        {
+          observation: {
+            id: 2,
+            uuid: 'uuid-2',
+            observed_on: '2024-05-10',
+            created_at: '2024-05-10',
+            faves_count: 0,
+            comments_count: 0,
+            identifications_count: 2,
+            quality_grade: 'research',
+            photos: [],
+          },
+          score: 2,
+        },
+        {
+          observation: {
+            id: 3,
+            uuid: 'uuid-3',
+            observed_on: '2024-05-20',
+            created_at: '2024-05-20',
+            faves_count: 3,
+            comments_count: 1,
+            identifications_count: 2,
+            quality_grade: 'research',
+            photos: [],
+          },
+          score: 13,
+        },
+        {
+          observation: {
+            id: 4,
+            uuid: 'uuid-4',
+            observed_on: '2024-05-30',
+            created_at: '2024-05-30',
+            faves_count: 0,
+            comments_count: 0,
+            identifications_count: 2,
+            quality_grade: 'research',
+            photos: [],
+          },
+          score: 2,
+        },
+      ];
+
+      // Obs 3 has highest score; among tied score=2 items (#1, #2, #4), #4 gets lowest tieBreaker
+      const weights = [0.7, 0.5, 0.9, 0.1];
+      let idx = 0;
+      const selected = selectRecommendedHighlightIds(pool, 2, () => weights[idx++] ?? 0.5);
+      expect(selected).toEqual([3, 4]);
     });
   });
 });

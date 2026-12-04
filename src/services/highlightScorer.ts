@@ -56,7 +56,46 @@ export function getRecommendedHighlightCounts(totalObservations: number): {
   return { recommendedCount, maxPoolSize };
 }
 
-export function pickSuggestedHighlights(observations: InatObservation[], maxHighlights?: number): HighlightItem[] {
+interface RankedHighlightEntry {
+  item: HighlightItem;
+  tieBreaker: number;
+}
+
+function compareRankedHighlights(a: RankedHighlightEntry, b: RankedHighlightEntry): number {
+  const hasEngagementA =
+    (a.item.observation.faves_count || 0) > 0 || (a.item.observation.comments_count || 0) > 0;
+  const hasEngagementB =
+    (b.item.observation.faves_count || 0) > 0 || (b.item.observation.comments_count || 0) > 0;
+  if (hasEngagementA !== hasEngagementB) {
+    return hasEngagementA ? -1 : 1;
+  }
+
+  const diffScore = b.item.score - a.item.score;
+  if (diffScore !== 0) return diffScore;
+
+  const diffFaves = (b.item.observation.faves_count || 0) - (a.item.observation.faves_count || 0);
+  if (diffFaves !== 0) return diffFaves;
+
+  const diffComments =
+    (b.item.observation.comments_count || 0) - (a.item.observation.comments_count || 0);
+  if (diffComments !== 0) return diffComments;
+
+  return a.tieBreaker - b.tieBreaker;
+}
+
+function sortChronologically(items: HighlightItem[]): HighlightItem[] {
+  return items.sort((a, b) => {
+    const timeA = new Date(a.observation.observed_on || a.observation.created_at).getTime();
+    const timeB = new Date(b.observation.observed_on || b.observation.created_at).getTime();
+    return timeA - timeB;
+  });
+}
+
+export function pickSuggestedHighlights(
+  observations: InatObservation[],
+  maxHighlights?: number,
+  randomFn: () => number = Math.random
+): HighlightItem[] {
   if (observations.length === 0) return [];
 
   const limit = maxHighlights !== undefined
@@ -70,30 +109,41 @@ export function pickSuggestedHighlights(observations: InatObservation[], maxHigh
   }));
 
   if (scored.length <= limit) {
-    return scored.sort((a, b) => {
-      const timeA = new Date(a.observation.observed_on || a.observation.created_at).getTime();
-      const timeB = new Date(b.observation.observed_on || b.observation.created_at).getTime();
-      return timeA - timeB;
-    });
+    return sortChronologically(scored);
   }
 
-  // Seřazení: přednostně pozorování s alespoň jedním oblíbením či komentářem, následně podle skóre
-  scored.sort((a, b) => {
-    const hasEngagementA = (a.observation.faves_count || 0) > 0 || (a.observation.comments_count || 0) > 0;
-    const hasEngagementB = (b.observation.faves_count || 0) > 0 || (b.observation.comments_count || 0) > 0;
-    if (hasEngagementA !== hasEngagementB) {
-      return hasEngagementA ? -1 : 1;
-    }
-    return b.score - a.score;
-  });
+  // Seřazení s předem vygenerovaným náhodným tie-breakerem při shodném hodnocení
+  const ranked: RankedHighlightEntry[] = scored.map(item => ({
+    item,
+    tieBreaker: randomFn(),
+  }));
+  ranked.sort(compareRankedHighlights);
 
   // Výběr nejvýznamnějších pozorování až do limitu
-  const selected = scored.slice(0, limit);
+  const selected = ranked.slice(0, limit).map(entry => entry.item);
 
   // Výsledné highlighty seřadíme chronologicky pro timeline animace
-  return selected.sort((a, b) => {
-    const timeA = new Date(a.observation.observed_on || a.observation.created_at).getTime();
-    const timeB = new Date(b.observation.observed_on || b.observation.created_at).getTime();
-    return timeA - timeB;
-  });
+  return sortChronologically(selected);
+}
+
+/**
+ * Vybere doporučený počet ID highlightů z kandidátského poolu s náhodným
+ * rozstřelem (tie-breaking) mezi položkami se shodným hodnocením.
+ */
+export function selectRecommendedHighlightIds(
+  highlights: HighlightItem[],
+  count: number,
+  randomFn: () => number = Math.random
+): number[] {
+  if (highlights.length === 0 || count <= 0) return [];
+
+  const ranked: RankedHighlightEntry[] = highlights.map(item => ({
+    item,
+    tieBreaker: randomFn(),
+  }));
+  ranked.sort(compareRankedHighlights);
+
+  return ranked
+    .slice(0, Math.min(count, ranked.length))
+    .map(entry => entry.item.observation.id);
 }
